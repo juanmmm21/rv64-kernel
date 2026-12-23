@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Arranca el núcleo en rv64-machine y en QEMU y comprueba que escriben lo mismo y se apagan bien.
+# Arranca el núcleo en rv64-machine y en QEMU, teclea lo mismo en los dos y comprueba que escriben
+# lo mismo y se apagan bien. Sin `ps`: los tiempos de cada uno son suyos.
 #
 # Requiere qemu-system-riscv64 y el programa `rv64` de rv64-machine: en el PATH, en la variable
 # RV64 o compilado en la carpeta de al lado.
@@ -21,13 +22,29 @@ fi
 
 (cd "${ROOT}" && cargo build --release --quiet --package kernel --target "${TARGET}")
 
+SESSION='ls
+cat welcome.txt nope
+primes 20000
+crash
+count 1
+count 1 &
+kill 1
+exit
+'
+
+# El puerto serie se vacía al arrancar el núcleo: lo que se teclee antes se pierde.
+type_session() {
+  sleep 0.5
+  printf '%s' "${SESSION}"
+}
+
 RESULTS="$(mktemp -d)"
 trap 'rm -rf "${RESULTS}"' EXIT
 
-timeout 10 "${RV64}" "${KERNEL}" </dev/null >"${RESULTS}/ours" &
+type_session | timeout 10 "${RV64}" "${KERNEL}" >"${RESULTS}/ours" &
 ours_pid=$!
-timeout 10 qemu-system-riscv64 -machine virt -m 128M -bios none -display none \
-  -monitor none -serial stdio -kernel "${KERNEL}" </dev/null >"${RESULTS}/theirs" &
+type_session | timeout 10 qemu-system-riscv64 -machine virt -m 128M -bios none -display none \
+  -monitor none -serial stdio -kernel "${KERNEL}" >"${RESULTS}/theirs" &
 theirs_pid=$!
 
 ours_status=0
