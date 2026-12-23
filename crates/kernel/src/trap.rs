@@ -10,7 +10,10 @@ const INTERRUPT_BIT: usize = 1 << (usize::BITS - 1);
 global_asm!(
     ".align 2",
     "supervisor_trap:",
-    // No se vuelve, así que no se guarda nada. La pila se estrena porque puede ser la culpable.
+    // No se vuelve, así que no se guarda nada. La pila se estrena y la traducción se apaga porque
+    // pueden ser las culpables; el núcleo vive en sus direcciones físicas y sigue como si nada.
+    "csrw satp, zero",
+    "sfence.vma",
     "la sp, __stack_top",
     "tail {fatal_trap}",
     fatal_trap = sym fatal_trap,

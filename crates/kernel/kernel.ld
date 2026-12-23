@@ -34,6 +34,12 @@ SECTIONS
         __bss_end = .;
     }
 
+    /* Página que se queda sin mapear, para cazar una pila que se desborda. */
+    .guard (NOLOAD) : ALIGN(4K) {
+        __stack_guard = .;
+        . += 4K;
+    }
+
     .stack (NOLOAD) : ALIGN(4K) {
         . += STACK_SIZE;
         __stack_top = .;

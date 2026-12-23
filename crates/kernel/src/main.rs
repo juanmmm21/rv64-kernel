@@ -6,7 +6,10 @@
 mod boot;
 mod console;
 mod csr;
+mod frames;
+mod global;
 mod layout;
+mod paging;
 mod power;
 mod trap;
 mod uart;
@@ -14,17 +17,23 @@ mod uart;
 use core::panic::PanicInfo;
 
 use console::println;
+use paging::KernelSpace;
 
 /// Primer código en modo supervisor.
 extern "C" fn kernel_main() -> ! {
     trap::init();
     uart::init();
+    frames::init();
     println!("Vitrine");
     println!(
         "memory: {} KiB kernel, {} KiB free",
         (layout::kernel_end() - layout::RAM_START) / 1024,
-        (layout::RAM_END - layout::kernel_end()) / 1024,
+        frames::free_bytes() / 1024,
     );
+    match KernelSpace::new() {
+        Ok(space) => space.activate(),
+        Err(error) => panic!("cannot map the kernel: {error}"),
+    }
     power::off()
 }
 
