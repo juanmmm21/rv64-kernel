@@ -4,22 +4,26 @@
 #![no_std]
 #![no_main]
 
+use core::sync::atomic::{AtomicUsize, Ordering};
+
 use runtime::{
     CallError, create_directory, create_file, directory, disk_info, entry, file_info, open,
     println, read_file, remove, rename, resize, set_directory, write_file,
 };
 
+/// En memoria estática y a cero, que el núcleo también tiene que dar.
+static FAILURES: AtomicUsize = AtomicUsize::new(0);
+
 entry!(main);
 
 fn main(arguments: &str) -> usize {
-    let mut failures = 0;
     for order in arguments.split(';') {
         if let Err(error) = run(order) {
             println!("{}: {error}", order.trim());
-            failures += 1;
+            FAILURES.fetch_add(1, Ordering::Relaxed);
         }
     }
-    failures
+    FAILURES.load(Ordering::Relaxed)
 }
 
 fn run(order: &str) -> Result<(), CallError> {

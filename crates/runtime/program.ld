@@ -9,7 +9,9 @@ SECTIONS
 
     .text : { *(.text .text.*) }
     .rodata : ALIGN(4K) { *(.rodata .rodata.* .srodata .srodata.*) }
-    .data : ALIGN(4K) { *(.data .data.* .sdata .sdata.*) }
+    /* Fuera de la sección: si no hay `.data`, la que empieza página es `.bss`. */
+    . = ALIGN(4K);
+    .data : { *(.data .data.* .sdata .sdata.*) }
     .bss : { *(.bss .bss.* .sbss .sbss.* COMMON) }
 
     /DISCARD/ : { *(.eh_frame .eh_frame.*) }
