@@ -1,0 +1,22 @@
+[package]
+name = "runtime"
+description = "What every Vitrine program needs: its start, the system calls and text output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+# Así el build.rs de quien lo use recibe dónde está `program.ld`.
+links = "vitrine-runtime"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+abi.workspace = true
+
+[lints]
+workspace = true

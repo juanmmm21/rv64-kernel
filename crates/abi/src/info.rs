@@ -8,7 +8,8 @@
 pub struct Name([u8; Name::SIZE]);
 
 impl Name {
-    pub const SIZE: usize = 24;
+    /// Lo que mide como mucho un nombre en el disco.
+    pub const SIZE: usize = 28;
 
     pub fn new(text: &str) -> Name {
         let mut bytes = [0; Name::SIZE];
@@ -31,23 +32,54 @@ impl Name {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FileInfo {
     pub name: Name,
+    /// El número con el que se usa. Nunca es cero.
+    pub file: u64,
     pub size: u64,
+    pub is_directory: bool,
 }
 
 impl FileInfo {
-    pub const SIZE: usize = Name::SIZE + 8;
+    pub const SIZE: usize = Name::SIZE + 3 * 8;
 
     pub fn to_bytes(&self) -> [u8; FileInfo::SIZE] {
         let mut bytes = [0; FileInfo::SIZE];
         bytes[..Name::SIZE].copy_from_slice(&self.name.0);
-        bytes[Name::SIZE..].copy_from_slice(&self.size.to_le_bytes());
+        let numbers = [self.file, self.size, u64::from(self.is_directory)];
+        store(&mut bytes[Name::SIZE..], numbers);
         bytes
     }
 
     pub fn from_bytes(bytes: &[u8; FileInfo::SIZE]) -> FileInfo {
-        let (name, size) = split(bytes);
-        let [size] = numbers(size);
-        FileInfo { name, size }
+        let (name, rest) = split(bytes);
+        let [file, size, directory] = numbers(rest);
+        FileInfo {
+            name,
+            file,
+            size,
+            is_directory: directory != 0,
+        }
+    }
+}
+
+/// Lo que cabe en el disco y lo que queda, en bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskInfo {
+    pub size: u64,
+    pub free: u64,
+}
+
+impl DiskInfo {
+    pub const SIZE: usize = 2 * 8;
+
+    pub fn to_bytes(&self) -> [u8; DiskInfo::SIZE] {
+        let mut bytes = [0; DiskInfo::SIZE];
+        store(&mut bytes, [self.size, self.free]);
+        bytes
+    }
+
+    pub fn from_bytes(bytes: &[u8; DiskInfo::SIZE]) -> DiskInfo {
+        let [size, free] = numbers(bytes);
+        DiskInfo { size, free }
     }
 }
 
@@ -122,10 +154,7 @@ impl ProcessInfo {
             self.cpu_ticks,
             self.page_table,
         ];
-        let (places, _) = bytes[Name::SIZE..].as_chunks_mut::<8>();
-        for (place, number) in places.iter_mut().zip(numbers) {
-            *place = number.to_le_bytes();
-        }
+        store(&mut bytes[Name::SIZE..], numbers);
         bytes
     }
 
@@ -153,6 +182,13 @@ fn split(bytes: &[u8]) -> (Name, &[u8]) {
     let mut copy = [0; Name::SIZE];
     copy.copy_from_slice(name);
     (Name(copy), rest)
+}
+
+fn store<const N: usize>(bytes: &mut [u8], numbers: [u64; N]) {
+    let (places, _) = bytes.as_chunks_mut::<8>();
+    for (place, number) in places.iter_mut().zip(numbers) {
+        *place = number.to_le_bytes();
+    }
 }
 
 fn numbers<const N: usize>(bytes: &[u8]) -> [u64; N] {
@@ -188,15 +224,19 @@ mod tests {
     fn a_file_survives_the_trip() {
         let info = FileInfo {
             name: Name::new("welcome.txt"),
+            file: 5 << 32 | 9,
             size: 1234,
+            is_directory: true,
         };
         assert_eq!(FileInfo::from_bytes(&info.to_bytes()), info);
+        let info = DiskInfo { size: 2, free: 1 };
+        assert_eq!(DiskInfo::from_bytes(&info.to_bytes()), info);
     }
 
     #[test]
     fn a_long_name_is_cut_between_letters() {
-        let name = Name::new("aaaaaaaaaaaaaaaaaaaaaaañ");
-        assert_eq!(name.as_str(), "aaaaaaaaaaaaaaaaaaaaaaa");
+        let name = Name::new("aaaaaaaaaaaaaaaaaaaaaaaaaaañ");
+        assert_eq!(name.as_str(), "aaaaaaaaaaaaaaaaaaaaaaaaaaa");
     }
 
     #[test]

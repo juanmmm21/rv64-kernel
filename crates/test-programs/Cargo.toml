@@ -1,5 +1,5 @@
 [package]
-name = "programs"
+name = "test-programs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,10 +7,6 @@ repository.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 publish = false
-
-[lib]
-test = false
-doctest = false
 
 [[bin]]
 name = "cat"
@@ -24,6 +20,11 @@ bench = false
 
 [[bin]]
 name = "crash"
+test = false
+bench = false
+
+[[bin]]
+name = "files"
 test = false
 bench = false
 
@@ -48,7 +49,8 @@ test = false
 bench = false
 
 [dependencies]
-abi = { path = "../abi" }
+abi.workspace = true
+runtime.workspace = true
 
 [lints]
 workspace = true

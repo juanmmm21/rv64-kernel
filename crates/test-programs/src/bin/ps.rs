@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use programs::{entry, println, processes};
+use runtime::{entry, println, processes};
 
 const PAGE_KIB: u64 = 4;
 const TICKS_PER_MILLISECOND: u64 = 10_000;

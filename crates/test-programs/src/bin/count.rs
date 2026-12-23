@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use programs::{entry, println, sleep};
+use runtime::{entry, println, sleep};
 
 entry!(main);
 

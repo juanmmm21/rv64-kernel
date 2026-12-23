@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use programs::{entry, println};
+use runtime::{entry, println};
 
 /// Donde empieza el núcleo.
 const KERNEL: usize = 0x8000_0000;

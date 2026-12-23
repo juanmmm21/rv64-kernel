@@ -11,14 +11,21 @@ name = "boot-tests"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "journaled-fs",
  "rv64-core",
 ]
+
+[[package]]
+name = "journaled-fs"
+version = "0.1.0"
+source = "git+https://github.com/juanmmm21/journaled-filesystem#a7d2015a4fe746a021fa57509acccab1ee31f6ea"
 
 [[package]]
 name = "kernel"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "journaled-fs",
 ]
 
 [[package]]
@@ -31,13 +38,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "programs"
-version = "0.1.0"
-dependencies = [
- "abi",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -47,9 +47,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "runtime"
+version = "0.1.0"
+dependencies = [
+ "abi",
+]
+
+[[package]]
 name = "rv64-core"
 version = "0.1.0"
-source = "git+https://github.com/juanmmm21/rv64-machine#0c16ae2e9c508137f945480f26ba3f27e2dea7da"
+source = "git+https://github.com/juanmmm21/rv64-machine#5c70b28bdd015a16bba70f6d44c5268626b01ff9"
 dependencies = [
  "thiserror",
 ]
@@ -63,6 +70,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "test-programs"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "runtime",
 ]
 
 [[package]]

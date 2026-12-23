@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use programs::{entry, println};
+use runtime::{entry, println};
 
 const DEFAULT_LIMIT: u32 = 200_000;
 const REPORTS: u32 = 4;

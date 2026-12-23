@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/abi", "crates/boot-tests", "crates/kernel", "crates/programs"]
+members = [
+    "crates/abi",
+    "crates/boot-tests",
+    "crates/kernel",
+    "crates/runtime",
+    "crates/test-programs",
+]
 # El núcleo y los programas solo compilan para RISC-V: `cargo test` se queda con el resto.
 default-members = ["crates/abi", "crates/boot-tests"]
 
@@ -11,6 +17,12 @@ license = "MIT"
 repository = "https://github.com/juanmmm21/rv64-kernel"
 authors = ["juanmmm21"]
 rust-version = "1.91"
+
+[workspace.dependencies]
+abi = { path = "crates/abi" }
+runtime = { path = "crates/runtime" }
+journaled-fs = { git = "https://github.com/juanmmm21/journaled-filesystem" }
+rv64-core = { git = "https://github.com/juanmmm21/rv64-machine" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -27,6 +39,9 @@ panic = "abort"
 [profile.dev.package.rv64-core]
 opt-level = 3
 
+[profile.dev.package.journaled-fs]
+opt-level = 3
+
 [profile.release]
 panic = "abort"
 lto = true
@@ -34,7 +49,7 @@ codegen-units = 1
 # Los símbolos sirven para saber en qué función está la máquina.
 debug = "line-tables-only"
 
-# Los programas viajan dentro del núcleo, así que van sin símbolos.
+# Los programas van en el disco, que es pequeño: sin símbolos.
 [profile.program]
 inherits = "release"
 opt-level = "s"

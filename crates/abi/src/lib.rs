@@ -9,34 +9,60 @@ use core::fmt;
 
 mod info;
 
-pub use info::{FileInfo, Name, ProcessInfo, ProcessState};
+pub use info::{DiskInfo, FileInfo, Name, ProcessInfo, ProcessState};
 
-/// Llamadas al sistema.
+/// Llamadas al sistema. Un texto son siempre dos argumentos: dónde empieza y cuántos bytes ocupa.
 pub mod call {
     /// `exit(code)`: termina el programa.
     pub const EXIT: usize = 1;
-    /// `write(address, length)`: escribe en la terminal y devuelve cuántos bytes. O todos, o
-    /// ninguno.
+    /// `write(text)`: escribe en la salida del programa, que es la terminal o un fichero, y
+    /// devuelve cuántos bytes. O todos, o ninguno.
     pub const WRITE: usize = 2;
-    /// `read(address, length)`: espera a que haya algo tecleado y devuelve cuántos bytes.
+    /// `read(address, length, milliseconds)`: espera a que haya algo tecleado, como mucho ese
+    /// tiempo, y devuelve cuántos bytes. `FOREVER` es sin límite.
     pub const READ: usize = 3;
     /// `sleep(milliseconds)`.
     pub const SLEEP: usize = 4;
-    /// `spawn(file, arguments, length, background)`: arranca un programa y devuelve su número. A
-    /// los de segundo plano no se les puede esperar.
+    /// `spawn(path, arguments, background, output)`: arranca un programa y devuelve su número. A los
+    /// de segundo plano no se les puede esperar. `output` es el fichero al que se añade lo que
+    /// escriba, o cero para que escriba donde su padre.
     pub const SPAWN: usize = 5;
     /// `wait(process)`: espera a que termine un hijo y devuelve su código de salida.
     pub const WAIT: usize = 6;
     /// `kill(process)`.
     pub const KILL: usize = 7;
-    /// `file_info(file, address)`: escribe un `FileInfo`. Los ficheros se numeran desde cero.
-    pub const FILE_INFO: usize = 8;
-    /// `file_read(file, offset, address, length)`: devuelve cuántos bytes; cero es el final.
-    pub const FILE_READ: usize = 9;
     /// `process_info(slot, address)`: escribe un `ProcessInfo`, vacío si el hueco está libre.
-    pub const PROCESS_INFO: usize = 10;
+    pub const PROCESS_INFO: usize = 8;
+    /// `clock()`: milisegundos desde que se encendió la máquina.
+    pub const CLOCK: usize = 9;
+    /// `open(path)`: devuelve el número de un fichero o una carpeta. No hay que cerrarlo; deja de
+    /// valer cuando se borra.
+    pub const OPEN: usize = 10;
+    /// `create(path, directory)`: crea un fichero vacío, o una carpeta, y devuelve su número.
+    pub const CREATE: usize = 11;
+    /// `file_info(file, address)`: escribe un `FileInfo` sin nombre.
+    pub const FILE_INFO: usize = 12;
+    /// `file_read(file, offset, address, length)`: devuelve cuántos bytes; cero es el final.
+    pub const FILE_READ: usize = 13;
+    /// `file_write(file, offset, address, length)`: o todo, o nada, aunque se vaya la luz.
+    pub const FILE_WRITE: usize = 14;
+    /// `resize(file, length)`.
+    pub const RESIZE: usize = 15;
+    /// `remove(path)`: un fichero o una carpeta vacía.
+    pub const REMOVE: usize = 16;
+    /// `rename(from, to)`: si hay un fichero en el destino, lo sustituye de golpe.
+    pub const RENAME: usize = 17;
+    /// `entry(directory, position, address)`: escribe el `FileInfo` de lo primero que haya desde esa
+    /// posición y devuelve desde dónde seguir. Se empieza por cero, y cero es que no queda nada.
+    pub const ENTRY: usize = 18;
+    /// `set_directory(path)`: desde dónde se entienden las rutas que no empiezan por `/`.
+    pub const SET_DIRECTORY: usize = 19;
+    /// `directory(address, length)`: escribe la ruta de la carpeta actual y devuelve cuánto ocupa.
+    pub const DIRECTORY: usize = 20;
+    /// `disk_info(address)`: escribe un `DiskInfo`.
+    pub const DISK_INFO: usize = 21;
 
-    pub const NAMES: [&str; 10] = [
+    pub const NAMES: [&str; 21] = [
         "exit",
         "write",
         "read",
@@ -44,18 +70,33 @@ pub mod call {
         "spawn",
         "wait",
         "kill",
+        "process_info",
+        "clock",
+        "open",
+        "create",
         "file_info",
         "file_read",
-        "process_info",
+        "file_write",
+        "resize",
+        "remove",
+        "rename",
+        "entry",
+        "set_directory",
+        "directory",
+        "disk_info",
     ];
 }
 
+/// Para `read`: sin límite de tiempo.
+pub const FOREVER: usize = usize::MAX;
 /// Código de salida de un programa que no ha terminado por su cuenta.
 pub const KILLED: usize = 137;
 /// Procesos que caben a la vez.
 pub const MAX_PROCESSES: usize = 16;
 /// Lo más largo que puede ser el texto de los argumentos.
 pub const MAX_ARGUMENTS: usize = 128;
+/// Lo más larga que puede ser una ruta completa.
+pub const MAX_PATH: usize = 128;
 
 const ERRORS: usize = 4096;
 
@@ -74,6 +115,17 @@ impl CallError {
     pub const TOO_LONG: CallError = CallError(8);
     /// El primer programa no se puede matar: sin él no queda con quién hablar.
     pub const NOT_ALLOWED: CallError = CallError(9);
+    pub const ALREADY_EXISTS: CallError = CallError(10);
+    pub const NOT_A_DIRECTORY: CallError = CallError(11);
+    pub const IS_A_DIRECTORY: CallError = CallError(12);
+    pub const NOT_EMPTY: CallError = CallError(13);
+    pub const BAD_NAME: CallError = CallError(14);
+    pub const NO_SPACE: CallError = CallError(15);
+    pub const FILE_TOO_BIG: CallError = CallError(16);
+    /// Una carpeta no cabe dentro de sí misma.
+    pub const INSIDE_ITSELF: CallError = CallError(17);
+    /// El disco falla o lo que hay en él no tiene sentido.
+    pub const DISK_FAILED: CallError = CallError(18);
 }
 
 impl fmt::Display for CallError {
@@ -88,6 +140,15 @@ impl fmt::Display for CallError {
             CallError::NO_SUCH_PROCESS => "no such process",
             CallError::TOO_LONG => "too long",
             CallError::NOT_ALLOWED => "not allowed",
+            CallError::ALREADY_EXISTS => "already exists",
+            CallError::NOT_A_DIRECTORY => "not a directory",
+            CallError::IS_A_DIRECTORY => "is a directory",
+            CallError::NOT_EMPTY => "directory not empty",
+            CallError::BAD_NAME => "bad name",
+            CallError::NO_SPACE => "no space left on the disk",
+            CallError::FILE_TOO_BIG => "file too big",
+            CallError::INSIDE_ITSELF => "cannot go inside itself",
+            CallError::DISK_FAILED => "the disk failed",
             CallError(code) => return write!(formatter, "error {code}"),
         })
     }
@@ -121,7 +182,7 @@ mod tests {
             Ok(0),
             Ok(1 << 30),
             Err(CallError::UNKNOWN_CALL),
-            Err(CallError::NOT_ALLOWED),
+            Err(CallError::DISK_FAILED),
         ] {
             assert_eq!(decode(encode(result)), result);
         }
