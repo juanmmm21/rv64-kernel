@@ -21,11 +21,21 @@ fi
 
 (cd "${ROOT}" && cargo build --release --quiet --package kernel --target "${TARGET}")
 
+RESULTS="$(mktemp -d)"
+trap 'rm -rf "${RESULTS}"' EXIT
+
+timeout 10 "${RV64}" "${KERNEL}" </dev/null >"${RESULTS}/ours" &
+ours_pid=$!
+timeout 10 qemu-system-riscv64 -machine virt -m 128M -bios none -display none \
+  -monitor none -serial stdio -kernel "${KERNEL}" </dev/null >"${RESULTS}/theirs" &
+theirs_pid=$!
+
 ours_status=0
 theirs_status=0
-ours="$(timeout 10 "${RV64}" "${KERNEL}" </dev/null)" || ours_status=$?
-theirs="$(timeout 10 qemu-system-riscv64 -machine virt -m 128M -bios none -display none \
-  -monitor none -serial stdio -kernel "${KERNEL}" </dev/null)" || theirs_status=$?
+wait "${ours_pid}" || ours_status=$?
+wait "${theirs_pid}" || theirs_status=$?
+ours="$(<"${RESULTS}/ours")"
+theirs="$(<"${RESULTS}/theirs")"
 
 if [[ -n "${ours}" && "${ours}" == "${theirs}" && ${ours_status} -eq 0 && ${theirs_status} -eq 0 ]]; then
   echo "✓ iguales"
