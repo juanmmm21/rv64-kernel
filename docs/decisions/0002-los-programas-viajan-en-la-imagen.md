@@ -1,6 +1,6 @@
 # 0002 — Los programas viajan dentro del núcleo como ejecutables ELF
 
-**Estado:** aceptada (2026-12-23)
+**Estado:** sustituida por la [0005](0005-los-programas-vienen-del-disco.md) (2026-12-23)
 
 ## Contexto
 
