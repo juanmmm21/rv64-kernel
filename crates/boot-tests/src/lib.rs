@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::LazyLock;
 
+use rv64_core::mmu::{PAGE_SIZE, pte};
 use rv64_core::{ElfImage, Event, Machine};
 
 const TARGET: &str = "riscv64imac-unknown-none-elf";
@@ -40,6 +41,69 @@ pub fn machine() -> Result<Machine, String> {
     let mut machine = Machine::new(RAM);
     machine.load(&image).map_err(|error| error.to_string())?;
     Ok(machine)
+}
+
+/// Dirección de un símbolo del núcleo.
+pub fn symbol(name: &str) -> Result<u64, String> {
+    let kernel = KERNEL.as_ref().map_err(Clone::clone)?;
+    let image = ElfImage::parse(kernel).map_err(|error| error.to_string())?;
+    image
+        .symbol(name)
+        .map_err(|error| error.to_string())?
+        .ok_or(format!("no hay ningún símbolo {name}"))
+}
+
+/// Una página, normal o grande, tal como está en las tablas.
+#[derive(Clone, Copy, Debug)]
+pub struct Page {
+    pub address: u64,
+    pub physical: u64,
+    pub size: u64,
+    pub flags: u64,
+}
+
+impl Page {
+    pub fn allows(&self, flags: u64) -> bool {
+        self.flags & flags == flags
+    }
+
+    pub fn contains(&self, address: u64) -> bool {
+        (self.address..self.address + self.size).contains(&address)
+    }
+}
+
+/// Todo lo que está mapeado ahora mismo, leído de las tablas que hay en la memoria.
+pub fn pages(machine: &Machine) -> Vec<Page> {
+    let mut found = Vec::new();
+    if let Some(root) = machine.hart.csrs.page_table_root() {
+        walk(machine, root * PAGE_SIZE, 0, PAGE_SIZE << 18, &mut found);
+    }
+    found
+}
+
+fn walk(machine: &Machine, table: u64, base: u64, size: u64, found: &mut Vec<Page>) {
+    let Some(bytes) = machine.bus.ram(table, PAGE_SIZE as usize) else {
+        panic!("la tabla {table:#x} está fuera de la RAM");
+    };
+    let (entries, _) = bytes.as_chunks::<8>();
+    for (index, entry) in (0..).zip(entries) {
+        let entry = u64::from_le_bytes(*entry);
+        let address = base + index * size;
+        let physical = (entry >> pte::PPN_SHIFT) * PAGE_SIZE;
+        if entry & pte::VALID == 0 {
+            continue;
+        }
+        if entry & (pte::READ | pte::WRITE | pte::EXECUTE) == 0 {
+            walk(machine, physical, address, size >> 9, found);
+        } else {
+            found.push(Page {
+                address,
+                physical,
+                size,
+                flags: entry & 0xff,
+            });
+        }
+    }
 }
 
 /// Avanza paso a paso hasta que se cumpla la condición. Devuelve si llegó a cumplirse.
