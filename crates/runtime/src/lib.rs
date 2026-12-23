@@ -6,9 +6,9 @@ use core::arch::asm;
 use core::fmt::{self, Write};
 use core::panic::PanicInfo;
 
-use abi::{DiskInfo, FOREVER, MAX_PATH, call};
+use abi::{FOREVER, call};
 
-pub use abi::{CallError, FileInfo, KILLED, ProcessInfo, ProcessState};
+pub use abi::{CallError, DiskInfo, FileInfo, KILLED, MAX_PATH, ProcessInfo, ProcessState};
 
 /// Con el que termina un programa que ha entrado en pánico.
 const PANICKED: usize = 101;
@@ -126,6 +126,11 @@ pub fn wait(process: usize) -> Result<usize, CallError> {
 
 pub fn kill(process: usize) -> Result<(), CallError> {
     call(call::KILL, [process]).map(drop)
+}
+
+/// Para los programas con algo que perder: Ctrl+C les llega como una tecla más.
+pub fn keep_control_c(keep: bool) -> Result<(), CallError> {
+    call(call::KEEP_CONTROL_C, [usize::from(keep)]).map(drop)
 }
 
 /// Todos los procesos que hay ahora.

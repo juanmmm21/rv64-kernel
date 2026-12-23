@@ -59,6 +59,10 @@ pub fn handle(scheduler: &mut Scheduler, index: usize, waited: Option<Wait>) -> 
             Err(error) => Err(error),
         },
         call::KILL => scheduler.kill(first).map(|()| 0),
+        call::KEEP_CONTROL_C => {
+            process.keeps_control_c = first != 0;
+            Ok(0)
+        }
         call::PROCESS_INFO => process_info(scheduler, index, first, second),
         call::CLOCK => Ok(clock::now() / clock::TICKS_PER_MILLISECOND),
         number => match scheduler.process_and_files(index) {

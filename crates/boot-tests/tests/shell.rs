@@ -255,3 +255,16 @@ fn a_program_can_wait_for_a_key_with_a_time_limit() {
     assert_eq!(type_and_run(&mut machine, "x", 1_000_000), "1 keys\n$ ");
     assert!(machine.bus.clint.mtime - start < 200_000);
 }
+
+#[test]
+fn a_program_can_ask_for_control_c_as_a_key() {
+    let mut machine = at_the_prompt().unwrap();
+    type_in(&mut machine, "shell\r");
+    type_in(&mut machine, "keep\r");
+    assert_eq!(type_in(&mut machine, "\x03"), "^C\n$ ");
+    assert_eq!(type_in(&mut machine, "ps\r").matches("shell").count(), 2);
+    // Solo vale para él: sus programas se siguen pudiendo parar.
+    type_and_run(&mut machine, "count 9\r", 1_000_000);
+    assert_eq!(type_in(&mut machine, "\x03"), "^C\n$ ");
+    assert_eq!(type_in(&mut machine, "ps\r").matches("shell").count(), 2);
+}

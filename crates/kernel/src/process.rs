@@ -73,6 +73,8 @@ pub struct Process {
     pub directory: Path,
     /// El fichero al que va lo que escribe; si no hay, a la terminal.
     pub output: Option<FileId>,
+    /// Ctrl+C es para él una tecla más.
+    pub keeps_control_c: bool,
     pub name: Name,
     cpu_ticks: usize,
 }
@@ -126,6 +128,7 @@ impl Process {
             space,
             wait: None,
             directory: launch.directory,
+            keeps_control_c: false,
             output: launch.output,
             name: launch.name,
             cpu_ticks: 0,

@@ -344,7 +344,8 @@ impl Scheduler {
         }
     }
 
-    /// El programa al que se dirige Ctrl+C: el que espera el primero, o el que espera ese.
+    /// El programa al que termina Ctrl+C: el que espera el primero, o el que espera ese. Ninguno
+    /// si lo quiere para él.
     fn foreground(&self) -> Option<usize> {
         let mut found = None;
         let mut index = self.find(FIRST)?;
@@ -358,7 +359,9 @@ impl Scheduler {
             index = next;
             found = Some(index);
         }
-        found
+        found.filter(
+            |index| matches!(&self.slots[*index], Slot::Alive(process) if !process.keeps_control_c),
+        )
     }
 
     /// Duerme el procesador hasta que haya que despertar a alguien o se teclee algo.

@@ -5,8 +5,8 @@
 #![no_main]
 
 use runtime::{
-    CANNOT_WRITE, CallError, Launch, create_file, entry, exit, kill, open, print, println, read,
-    read_for, spawn, wait, write,
+    CANNOT_WRITE, CallError, Launch, create_file, entry, exit, keep_control_c, kill, open, print,
+    println, read, read_for, spawn, wait, write,
 };
 
 const CONTROL_C: u8 = 3;
@@ -38,6 +38,7 @@ fn run(line: &str) -> Result<(), CallError> {
         "" => Ok(()),
         "exit" => exit(0),
         "kill" => kill(arguments.parse().unwrap_or(0)),
+        "keep" => keep_control_c(true),
         "key" => {
             let mut buffer = [0; 8];
             let timeout = arguments.parse().unwrap_or(0);

@@ -61,8 +61,11 @@ pub mod call {
     pub const DIRECTORY: usize = 20;
     /// `disk_info(address)`: escribe un `DiskInfo`.
     pub const DISK_INFO: usize = 21;
+    /// `keep_control_c(keep)`: con algo distinto de cero, Ctrl+C le llega al programa como una
+    /// tecla más en vez de terminarlo.
+    pub const KEEP_CONTROL_C: usize = 22;
 
-    pub const NAMES: [&str; 21] = [
+    pub const NAMES: [&str; 22] = [
         "exit",
         "write",
         "read",
@@ -84,6 +87,7 @@ pub mod call {
         "set_directory",
         "directory",
         "disk_info",
+        "keep_control_c",
     ];
 }
 
