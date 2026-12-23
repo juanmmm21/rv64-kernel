@@ -6,9 +6,11 @@ use core::arch::asm;
 use core::fmt::{self, Write};
 use core::panic::PanicInfo;
 
-use abi::{FOREVER, call};
+use abi::call;
 
-pub use abi::{CallError, DiskInfo, FileInfo, KILLED, MAX_PATH, ProcessInfo, ProcessState};
+pub use abi::{
+    CallError, DiskInfo, FOREVER, FileInfo, KILLED, MAX_PATH, Name, ProcessInfo, ProcessState,
+};
 
 /// Con el que termina un programa que ha entrado en pánico.
 const PANICKED: usize = 101;
@@ -289,6 +291,9 @@ macro_rules! print {
 
 #[macro_export]
 macro_rules! println {
+    () => {
+        $crate::print(format_args!("\n"))
+    };
     ($($argument:tt)*) => {
         $crate::print(format_args!("{}\n", format_args!($($argument)*)))
     };
