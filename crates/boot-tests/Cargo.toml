@@ -9,8 +9,9 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-abi = { path = "../abi" }
-rv64-core = { git = "https://github.com/juanmmm21/rv64-machine" }
+abi.workspace = true
+journaled-fs = { workspace = true, features = ["std"] }
+rv64-core.workspace = true
 
 [lints]
 workspace = true

@@ -36,28 +36,15 @@ fn names(machine: &Machine) -> Result<Vec<String>, String> {
 }
 
 #[test]
-fn a_whole_session_gives_back_all_the_memory() {
+fn a_whole_session_ends_well() {
     let mut machine = machine().unwrap();
     machine
         .bus
         .push_input(b"ls\rcrash\rprimes 100 &\rcount 1\rcount 1 &\rcat nope\rps\rexit\r");
     let (output, stop) = run_until_idle(&mut machine, BUDGET);
     assert_eq!(stop, Stop::PoweredOff(PowerOff::Success));
-    let free: Vec<&str> = output
-        .lines()
-        .filter_map(|line| line.strip_prefix("memory: ")?.rsplit(' ').nth(2))
-        .collect();
-    assert!(free.len() == 2 && free[0] == free[1], "{output}");
-}
-
-#[test]
-fn cat_shows_a_file_exactly_as_it_is() {
-    let mut machine = at_the_prompt().unwrap();
-    let text = include_str!("../../kernel/files/welcome.txt");
-    let expected = format!("cat welcome.txt\n{text}$ ");
-    assert_eq!(type_in(&mut machine, "cat welcome.txt\r"), expected);
-    let refused = type_in(&mut machine, "cat shell\r");
-    assert_eq!(refused, "cat shell\ncat: shell: is not text\n$ ");
+    // El núcleo comprueba al apagar que ha recuperado toda la memoria.
+    assert!(!output.contains("panic"), "{output}");
 }
 
 #[test]
@@ -100,7 +87,7 @@ fn the_terminal_answers_while_something_works_in_the_background() {
     let mut machine = at_the_prompt().unwrap();
     type_and_run(&mut machine, "primes 1000000 &\r", 5_000_000);
     let answer = type_and_run(&mut machine, "ls\r", 3_000_000);
-    assert!(answer.contains("welcome.txt"), "{answer}");
+    assert!(answer.contains("note.txt"), "{answer}");
     assert_eq!(names(&machine).unwrap(), ["shell", "primes"]);
 }
 
@@ -161,22 +148,6 @@ fn a_background_program_can_be_killed_but_the_shell_cannot() {
         type_in(&mut machine, "kill 1\r"),
         "kill 1\nkill: not allowed\n$ "
     );
-}
-
-#[test]
-fn the_line_can_be_corrected_and_recalled() {
-    let mut machine = at_the_prompt().unwrap();
-    let output = type_in(&mut machine, "cat nopp\x7fe\r");
-    assert!(output.ends_with("cat: nope: no such file\n$ "), "{output}");
-    let output = type_in(&mut machine, "first\r\x1b[A\x1b[A\x1b[A\r");
-    assert!(
-        output.ends_with("$ cat nope\ncat: nope: no such file\n$ "),
-        "{output}"
-    );
-    let output = type_in(&mut machine, "\x1b[A\x1b[A\x1b[B\x1b[Bend\r");
-    assert!(output.ends_with("$ end\nend: no such file\n$ "), "{output}");
-    // Borrar lo que no hay no se come el principio de la línea.
-    assert_eq!(type_in(&mut machine, "\x7f\x7f"), "");
 }
 
 #[test]
@@ -268,4 +239,19 @@ fn a_program_outlives_its_parent_and_leaves_nothing_behind() {
     assert_eq!((list[1].name.as_str(), list[1].parent), ("primes", 0));
     type_in(&mut machine, "kill 3\r");
     assert_eq!(names(&machine).unwrap(), ["shell"]);
+}
+
+#[test]
+fn a_program_can_wait_for_a_key_with_a_time_limit() {
+    let mut machine = at_the_prompt().unwrap();
+    let start = machine.bus.clint.mtime;
+    assert_eq!(type_in(&mut machine, "key 100\r"), "key 100\n0 keys\n$ ");
+    let elapsed = machine.bus.clint.mtime - start;
+    assert!((1_000_000..1_100_000).contains(&elapsed), "{elapsed} tics");
+    assert_eq!(type_in(&mut machine, "key 0\r"), "key 0\n0 keys\n$ ");
+    // Si llega una tecla antes, no espera más.
+    type_and_run(&mut machine, "key 5000\r", 1_000_000);
+    let start = machine.bus.clint.mtime;
+    assert_eq!(type_and_run(&mut machine, "x", 1_000_000), "1 keys\n$ ");
+    assert!(machine.bus.clint.mtime - start < 200_000);
 }

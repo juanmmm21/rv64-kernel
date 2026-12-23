@@ -1,29 +1,45 @@
 //! Enciende el núcleo dentro de `rv64-machine`, donde se puede mirar por dentro mientras corre.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
 use abi::{MAX_PROCESSES, ProcessInfo, ProcessState};
+use journaled_fs::{BLOCK_SIZE, FileSystem, Kind, Storage};
 use rv64_core::mmu::{PAGE_SIZE, pte};
-use rv64_core::{ElfImage, Event, Machine, Stop};
+use rv64_core::{Disk, ElfImage, Event, Machine, Stop};
 
 const TARGET: &str = "riscv64imac-unknown-none-elf";
 const RAM: usize = 128 << 20;
 
+/// El disco de pruebas: 1 MiB.
+const DISK_BLOCKS: usize = 256;
+const PROGRAMS: [&str; 8] = [
+    "cat", "count", "crash", "files", "ls", "primes", "ps", "shell",
+];
+pub const NOTE: &str = "This is on the disk.\n";
+
 /// Se compila aquí para no probar nunca un núcleo viejo.
 static KERNEL: LazyLock<Result<Vec<u8>, String>> = LazyLock::new(|| {
+    let directory = build("kernel", "release")?;
+    read(&directory.join("kernel"))
+});
+
+static DISK: LazyLock<Result<Vec<u8>, String>> = LazyLock::new(|| {
+    let directory = build("test-programs", "program")?;
+    make_disk(&directory).map_err(|error| format!("disco: {error}"))
+});
+
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Compila para la máquina y devuelve la carpeta donde queda.
+fn build(package: &str, profile: &str) -> Result<PathBuf, String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new(env!("CARGO"))
-        .args([
-            "build",
-            "--release",
-            "--package",
-            "kernel",
-            "--target",
-            TARGET,
-            "--target-dir",
-        ])
+        .args(["build", "--package", package, "--profile", profile])
+        .args(["--target", TARGET, "--target-dir"])
         .arg(root.join("target"))
         .current_dir(&root)
         .output()
@@ -31,16 +47,58 @@ static KERNEL: LazyLock<Result<Vec<u8>, String>> = LazyLock::new(|| {
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
-    let path = root.join("target").join(TARGET).join("release/kernel");
-    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
-});
+    Ok(root.join("target").join(TARGET).join(profile))
+}
 
-/// Una máquina recién encendida con el núcleo cargado.
+fn make_disk(programs: &Path) -> Result<Vec<u8>, String> {
+    let mut image = vec![0; DISK_BLOCKS * BLOCK_SIZE];
+    FileSystem::format(&mut image.as_mut_slice(), &mut Storage::new())
+        .map_err(|error| error.to_string())?;
+    edit_disk(&mut image, |disk| {
+        for directory in ["/bin", "/home"] {
+            disk.create(directory, Kind::Directory)?;
+        }
+        let note = disk.create("/home/note.txt", Kind::File)?;
+        disk.write(note, 0, NOTE.as_bytes())
+    })?;
+    for name in PROGRAMS {
+        let contents = read(&programs.join(name))?;
+        edit_disk(&mut image, |disk| {
+            let file = disk.create(&format!("/bin/{name}"), Kind::File)?;
+            disk.write(file, 0, &contents)
+        })?;
+    }
+    Ok(image)
+}
+
+/// Cambia un disco desde fuera.
+pub fn edit_disk<T>(
+    image: &mut [u8],
+    change: impl FnOnce(&mut FileSystem<'_, &mut [u8]>) -> Result<T, journaled_fs::Error>,
+) -> Result<T, String> {
+    let mut storage = Storage::new();
+    let mounted = FileSystem::mount(image, &mut storage);
+    let (mut disk, _) = mounted.map_err(|error| error.to_string())?;
+    change(&mut disk).map_err(|error| error.to_string())
+}
+
+pub fn disk_image() -> Result<Vec<u8>, String> {
+    DISK.clone()
+}
+
+/// Una máquina recién encendida con el núcleo cargado y el disco de pruebas.
 pub fn machine() -> Result<Machine, String> {
+    machine_with(Some(disk_image()?))
+}
+
+pub fn machine_with(disk: Option<Vec<u8>>) -> Result<Machine, String> {
     let kernel = KERNEL.as_ref().map_err(Clone::clone)?;
     let image = ElfImage::parse(kernel).map_err(|error| error.to_string())?;
     let mut machine = Machine::new(RAM);
     machine.load(&image).map_err(|error| error.to_string())?;
+    if let Some(disk) = disk {
+        machine.bus.insert_disk(Disk::new(disk));
+    }
     Ok(machine)
 }
 

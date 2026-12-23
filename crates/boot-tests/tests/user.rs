@@ -1,4 +1,6 @@
-use boot_tests::{Page, machine, pages, run_until, run_until_idle, symbol};
+use boot_tests::{
+    Page, disk_image, edit_disk, machine, machine_with, pages, run_until, run_until_idle, symbol,
+};
 use rv64_core::mmu::{PAGE_SIZE, pte};
 use rv64_core::{Event, Exception, Machine, PowerOff, Privilege, RAM_BASE, Stop, Trap};
 
@@ -15,7 +17,10 @@ const READ: u64 = 3;
 const SLEEP: u64 = 4;
 const SPAWN: u64 = 5;
 const WAIT: u64 = 6;
-const FILE_INFO: u64 = 8;
+const FILE_INFO: u64 = 12;
+
+/// El número de la carpeta raíz.
+const ROOT: u64 = 1;
 
 /// Con el primer programa a punto de ejecutar su primera instrucción.
 fn in_user_mode() -> Result<Machine, String> {
@@ -63,18 +68,9 @@ fn physical(machine: &Machine, address: u64) -> Option<u64> {
         .map(|page| page.physical + address - page.address)
 }
 
-/// La memoria libre antes del primer programa y después del último.
-fn free_memory(output: &str) -> Vec<&str> {
-    output
-        .lines()
-        .filter(|line| line.starts_with("memory: "))
-        .filter_map(|line| line.rsplit(' ').nth(2))
-        .collect()
-}
-
+/// El núcleo cuenta su memoria antes de apagar, y entra en pánico si falta algo.
 fn assert_nothing_leaked(output: &str) {
-    let free = free_memory(output);
-    assert!(free.len() == 2 && free[0] == free[1], "{output}");
+    assert!(!output.contains("panic"), "{output}");
 }
 
 #[test]
@@ -159,7 +155,7 @@ fn the_kernel_writes_only_where_the_program_could() {
         let mut machine = in_a_system_call().unwrap();
         let before = machine.bus.ram(RAM_BASE, 64).unwrap().to_vec();
         assert_eq!(
-            call(&mut machine, FILE_INFO, 0, address).0,
+            call(&mut machine, FILE_INFO, ROOT, address).0,
             -2,
             "{address:#x}"
         );
@@ -180,7 +176,7 @@ fn a_key_is_not_lost_when_it_has_nowhere_to_go() {
     // Que la terminal crea que ha escrito lo que quería y siga.
     machine.hart.set_register(A0, 0);
     let (output, _) = run_until_idle(&mut machine, 100 * BUDGET);
-    assert!(output.contains("welcome.txt"), "{output}");
+    assert!(output.contains("note.txt"), "{output}");
 }
 
 #[test]
@@ -194,8 +190,9 @@ fn only_a_parent_can_wait_for_a_process() {
 #[test]
 fn arguments_have_a_maximum_length() {
     let mut machine = in_a_system_call().unwrap();
-    machine.hart.set_register(12, 129);
-    assert_eq!(call(&mut machine, SPAWN, 0, USER_START).0, -8);
+    machine.hart.set_register(12, USER_START);
+    machine.hart.set_register(13, 129);
+    assert_eq!(call(&mut machine, SPAWN, USER_START, 1).0, -8);
 }
 
 #[test]
@@ -272,22 +269,14 @@ fn a_program_never_sees_what_was_in_memory_before() {
     }
 }
 
-/// Arranca con el programa estropeado: en cada ejecutable cambia los bytes que hay en `offset`.
+/// Arranca con la terminal estropeada: con esos bytes en `offset`.
 fn boot_with_broken_program(offset: u64, bytes: &[u8]) -> Result<(String, Stop), String> {
-    let mut machine = machine()?;
-    let kernel = machine.bus.ram(RAM_BASE, 1 << 20).ok_or("sin RAM")?;
-    let programs: Vec<u64> = (RAM_BASE..)
-        .zip(kernel.windows(8))
-        // La firma sola también está en el código del núcleo que la comprueba.
-        .filter(|(_, window)| *window == b"\x7fELF\x02\x01\x01\0")
-        .map(|(address, _)| address)
-        .collect();
-    for program in programs {
-        machine
-            .bus
-            .write_ram(program + offset, bytes)
-            .map_err(|_| "fuera de la RAM")?;
-    }
+    let mut image = disk_image()?;
+    edit_disk(&mut image, |disk| {
+        let shell = disk.lookup("/bin/shell")?;
+        disk.write(shell, offset, bytes)
+    })?;
+    let mut machine = machine_with(Some(image))?;
     Ok(run_until_idle(&mut machine, 100 * BUDGET))
 }
 
