@@ -46,7 +46,7 @@ impl Context {
         self.registers[A7]
     }
 
-    pub fn arguments(&self) -> [usize; 4] {
+    pub fn arguments(&self) -> [usize; 6] {
         array::from_fn(|index| self.registers[A0 + index])
     }
 

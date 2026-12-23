@@ -71,20 +71,30 @@ impl UserSpace {
 
     /// Escribe en la memoria del programa, con los permisos que tendría él. O todo, o nada.
     pub fn write(&mut self, start: usize, bytes: &[u8]) -> Result<(), BadAddress> {
-        let mut checked = 0;
-        while checked < bytes.len() {
-            checked += self
-                .writable_rest_of_page(start.wrapping_add(checked))?
-                .len();
-        }
-        let mut address = start;
-        let mut left = bytes;
-        while !left.is_empty() {
-            let place = self.writable_rest_of_page(address)?;
-            let (chunk, after) = left.split_at(left.len().min(place.len()));
-            place[..chunk.len()].copy_from_slice(chunk);
-            address += chunk.len();
-            left = after;
+        self.write_with(start, bytes.len(), |done, place| {
+            place.copy_from_slice(&bytes[done..done + place.len()]);
+            Ok(())
+        })
+    }
+
+    /// Como `write`, para quien va sacando los datos de otro sitio: `fill` recibe la posición de
+    /// cada trozo y dónde dejarlo. Se comprueba antes que se puede escribir en todo.
+    pub fn write_with<E: From<BadAddress>>(
+        &mut self,
+        start: usize,
+        length: usize,
+        mut fill: impl FnMut(usize, &mut [u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for checking in [true, false] {
+            let mut done = 0;
+            while done < length {
+                let place = self.writable_rest_of_page(start.wrapping_add(done))?;
+                let chunk = place.len().min(length - done);
+                if !checking {
+                    fill(done, &mut place[..chunk])?;
+                }
+                done += chunk;
+            }
         }
         Ok(())
     }

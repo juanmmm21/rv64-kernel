@@ -15,7 +15,8 @@ test = false
 bench = false
 
 [dependencies]
-abi = { path = "../abi" }
+abi.workspace = true
+journaled-fs.workspace = true
 
 [lints]
 workspace = true

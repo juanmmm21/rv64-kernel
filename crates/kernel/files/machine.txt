@@ -1,5 +1,0 @@
-processor   RV64IMAC, one core, modes M, S and U
-memory      128 MiB, paged with Sv39
-serial      16550, the terminal you are typing on
-interrupts  PLIC and a timer owned by the kernel
-time slice  10 ms

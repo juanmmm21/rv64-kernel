@@ -3,7 +3,7 @@
 use crate::csr;
 
 /// Frecuencia de `time` en las dos máquinas.
-const TICKS_PER_MILLISECOND: usize = 10_000;
+pub const TICKS_PER_MILLISECOND: usize = 10_000;
 
 pub fn now() -> usize {
     csr::read!("time")

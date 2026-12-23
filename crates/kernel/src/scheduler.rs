@@ -11,12 +11,14 @@ use abi::{CallError, KILLED, MAX_PROCESSES, Name, ProcessInfo, ProcessState};
 
 use crate::console::println;
 use crate::csr;
+use crate::elf::ElfError;
+use crate::files::{self, Files};
 use crate::keyboard::Keyboard;
 use crate::paging::{KernelSpace, MapError};
-use crate::process::{LoadError, Process, Wait};
+use crate::process::{Launch, LoadError, Process, Wait};
 use crate::syscall::{self, Outcome};
 use crate::trap::Trap;
-use crate::{clock, console, files};
+use crate::{clock, console};
 
 const TIME_SLICE_MILLISECONDS: usize = 10;
 /// El primer programa. La máquina se apaga con él.
@@ -75,6 +77,7 @@ impl From<SpawnError> for CallError {
         match error {
             SpawnError::Refused(error) => error,
             SpawnError::Load(LoadError::Memory(MapError::OutOfMemory)) => CallError::OUT_OF_MEMORY,
+            SpawnError::Load(LoadError::File(ElfError::Disk(error))) => files::call_error(error),
             SpawnError::Load(_) => CallError::NOT_EXECUTABLE,
         }
     }
@@ -91,6 +94,7 @@ impl fmt::Display for SpawnError {
 
 pub struct Scheduler {
     space: KernelSpace,
+    pub files: Files,
     pub keyboard: Keyboard,
     slots: [Slot; MAX_PROCESSES],
     last: usize,
@@ -100,9 +104,10 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    pub fn new(space: KernelSpace) -> Scheduler {
+    pub fn new(space: KernelSpace, files: Files) -> Scheduler {
         Scheduler {
             space,
+            files,
             keyboard: Keyboard::new(),
             slots: array::from_fn(|_| Slot::Free),
             last: 0,
@@ -111,12 +116,13 @@ impl Scheduler {
         }
     }
 
-    /// Reparte el procesador hasta que termina el primer programa, y devuelve su código.
-    pub fn run(mut self) -> usize {
+    /// Reparte el procesador hasta que termina el primer programa. Devuelve su código, y los
+    /// ficheros para cerrarlos.
+    pub fn run(mut self) -> (usize, Files) {
         loop {
             self.poll_keyboard();
             if let Some(code) = self.exit_code {
-                return code;
+                return (code, self.files);
             }
             match self.next() {
                 Some(index) => self.turn(index),
@@ -125,21 +131,20 @@ impl Scheduler {
         }
     }
 
+    /// Lo deja todo sin haber llegado a correr nada.
+    pub fn stop(self) -> Files {
+        self.files
+    }
+
     /// Arranca un programa y devuelve su número. Sin padre, nadie le espera.
-    pub fn spawn(
-        &mut self,
-        file: usize,
-        arguments: &[u8],
-        parent: Option<usize>,
-    ) -> Result<usize, SpawnError> {
-        let file = files::get(file).ok_or(CallError::NO_SUCH_FILE)?;
+    pub fn spawn(&mut self, launch: &Launch) -> Result<usize, SpawnError> {
         let slot = self
             .slots
             .iter()
             .position(|slot| matches!(slot, Slot::Free))
             .ok_or(CallError::TOO_MANY_PROCESSES)?;
         let id = self.next_id;
-        let process = Process::load(id, parent, file, arguments, &self.space)?;
+        let process = Process::load(id, launch, &mut self.files, &self.space)?;
         self.next_id += 1;
         self.slots[slot] = Slot::Alive(process);
         self.publish(slot, false);
@@ -202,6 +207,14 @@ impl Scheduler {
         }
     }
 
+    /// Un programa y los ficheros, para trabajar con los dos a la vez.
+    pub fn process_and_files(&mut self, index: usize) -> Option<(&mut Process, &mut Files)> {
+        match self.slots.get_mut(index) {
+            Some(Slot::Alive(process)) => Some((process, &mut self.files)),
+            _ => None,
+        }
+    }
+
     fn find(&self, id: usize) -> Option<usize> {
         self.slots
             .iter()
@@ -223,7 +236,9 @@ impl Scheduler {
         match process.wait {
             None => true,
             Some(Wait::Until(time)) => time <= now,
-            Some(Wait::Keyboard) => !self.keyboard.is_empty(),
+            Some(Wait::Keyboard(until)) => {
+                !self.keyboard.is_empty() || until.is_some_and(|time| time <= now)
+            }
             Some(Wait::Child(child)) => self.find(child).is_none(),
         }
     }
@@ -237,7 +252,7 @@ impl Scheduler {
         };
         match process.wait.take() {
             None | Some(Wait::Until(_)) => {}
-            Some(Wait::Keyboard | Wait::Child(_)) => self.serve(index),
+            waited @ Some(Wait::Keyboard(_) | Wait::Child(_)) => self.serve(index, waited),
         }
         loop {
             self.publish(index, true);
@@ -248,11 +263,12 @@ impl Scheduler {
                 break;
             }
             match process.run(&self.space) {
-                Trap::SystemCall => self.serve(index),
+                Trap::SystemCall => self.serve(index, None),
                 Trap::Interrupt => break,
                 Trap::Fault { reason, value } => {
                     let pc = process.context.pc;
-                    let name = process.name();
+                    let name = process.name;
+                    let name = name.as_str();
                     println!("{name}: killed: {reason} at {pc:#x}, value {value:#x}");
                     self.finish(index, KILLED);
                 }
@@ -261,8 +277,10 @@ impl Scheduler {
         self.publish(index, false);
     }
 
-    fn serve(&mut self, index: usize) {
-        let outcome = syscall::handle(self, index);
+    /// Atiende la llamada que tiene a medias un programa. Si ya se intentó, `waited` es lo que ha
+    /// estado esperando.
+    fn serve(&mut self, index: usize, waited: Option<Wait>) {
+        let outcome = syscall::handle(self, index, waited);
         // Puede haberse matado a sí mismo.
         let Some(process) = self.process_mut(index) else {
             return;
@@ -288,7 +306,7 @@ impl Scheduler {
             Some(parent) => Slot::Finished {
                 id,
                 parent,
-                name: Name::new(process.name()),
+                name: process.name,
                 code,
             },
             None => Slot::Free,
@@ -347,7 +365,7 @@ impl Scheduler {
     fn idle(&self) {
         let wakes = self.slots.iter().filter_map(|slot| match slot {
             Slot::Alive(Process {
-                wait: Some(Wait::Until(time)),
+                wait: Some(Wait::Until(time) | Wait::Keyboard(Some(time))),
                 ..
             }) => Some(*time),
             _ => None,
