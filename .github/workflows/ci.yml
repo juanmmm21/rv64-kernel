@@ -33,8 +33,11 @@ jobs:
       - name: Clippy (kernel)
         run: cargo clippy --package kernel --target riscv64imac-unknown-none-elf -- -D warnings
 
+      - name: Clippy (programs)
+        run: cargo clippy --package programs --target riscv64imac-unknown-none-elf -- -D warnings
+
       - name: Clippy (tests)
-        run: cargo clippy --package boot-tests --all-targets -- -D warnings
+        run: cargo clippy --package abi --package boot-tests --all-targets -- -D warnings
 
       - name: Boot tests
         run: cargo test
