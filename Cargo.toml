@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/kernel", "crates/boot-tests"]
+# El núcleo solo compila para RISC-V, así que `cargo test` se queda en las pruebas.
+default-members = ["crates/boot-tests"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/juanmmm21/rv64-kernel"
+authors = ["juanmmm21"]
+rust-version = "1.88"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+# Los símbolos sirven para saber en qué función está la máquina.
+debug = "line-tables-only"

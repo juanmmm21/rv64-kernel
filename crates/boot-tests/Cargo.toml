@@ -1,0 +1,15 @@
+[package]
+name = "boot-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rv64-core = { git = "https://github.com/juanmmm21/rv64-machine" }
+
+[lints]
+workspace = true
