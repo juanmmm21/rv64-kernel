@@ -8,14 +8,18 @@ struct Console;
 
 impl Write for Console {
     fn write_str(&mut self, text: &str) -> fmt::Result {
-        for byte in text.bytes() {
-            // Una terminal necesita las dos cosas para empezar línea.
-            if byte == b'\n' {
-                uart::put(b'\r');
-            }
-            uart::put(byte);
-        }
+        write(text.as_bytes());
         Ok(())
+    }
+}
+
+pub fn write(bytes: &[u8]) {
+    for &byte in bytes {
+        // Una terminal necesita las dos cosas para empezar línea.
+        if byte == b'\n' {
+            uart::put(b'\r');
+        }
+        uart::put(byte);
     }
 }
 

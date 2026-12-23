@@ -80,6 +80,14 @@ impl Frame {
         Ok(frame)
     }
 
+    /// Recupera un marco entregado con `into_address`.
+    ///
+    /// # Safety
+    /// La dirección tiene que venir de `into_address` y no haberse recuperado ya.
+    pub unsafe fn from_address(address: usize) -> Frame {
+        Frame { address }
+    }
+
     /// Entrega el marco a quien guarde su dirección, que pasa a ser responsable de devolverlo.
     pub fn into_address(self) -> usize {
         ManuallyDrop::new(self).address

@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/kernel", "crates/boot-tests"]
-# El núcleo solo compila para RISC-V, así que `cargo test` se queda en las pruebas.
-default-members = ["crates/boot-tests"]
+members = ["crates/abi", "crates/boot-tests", "crates/kernel", "crates/programs"]
+# El núcleo y los programas solo compilan para RISC-V: `cargo test` se queda con el resto.
+default-members = ["crates/abi", "crates/boot-tests"]
 
 [workspace.package]
 version = "0.1.0"
@@ -23,9 +23,20 @@ expect_used = "deny"
 [profile.dev]
 panic = "abort"
 
+# Las pruebas encienden la máquina entera: sin optimizar se eternizan.
+[profile.dev.package.rv64-core]
+opt-level = 3
+
 [profile.release]
 panic = "abort"
 lto = true
 codegen-units = 1
 # Los símbolos sirven para saber en qué función está la máquina.
 debug = "line-tables-only"
+
+# Los programas viajan dentro del núcleo, así que van sin símbolos.
+[profile.program]
+inherits = "release"
+opt-level = "s"
+debug = false
+strip = true

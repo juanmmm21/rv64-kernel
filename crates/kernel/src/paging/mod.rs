@@ -1,12 +1,17 @@
-//! Memoria virtual Sv39: tablas de tres niveles y el espacio de direcciones del núcleo.
+//! Memoria virtual Sv39: las tablas de tres niveles. Encima están el espacio de direcciones del
+//! núcleo y los de los programas.
+
+mod kernel;
+mod user;
 
 use core::fmt;
-use core::mem::ManuallyDrop;
 use core::ptr;
 
 use crate::csr;
-use crate::frames::{Frame, OutOfMemory, PAGE_SIZE};
-use crate::layout;
+use crate::frames::{Frame, OutOfMemory};
+
+pub use kernel::KernelSpace;
+pub use user::{BadAddress, USER_END, USER_START, UserSpace};
 
 const LEVELS: usize = 3;
 const ENTRIES: usize = 512;
@@ -26,6 +31,7 @@ pub enum Permissions {
 pub enum MapError {
     OutOfMemory,
     AlreadyMapped,
+    OutsideUserSpace,
 }
 
 impl From<OutOfMemory> for MapError {
@@ -39,6 +45,7 @@ impl fmt::Display for MapError {
         match self {
             MapError::OutOfMemory => OutOfMemory.fmt(formatter),
             MapError::AlreadyMapped => formatter.write_str("page mapped twice"),
+            MapError::OutsideUserSpace => formatter.write_str("address outside user memory"),
         }
     }
 }
@@ -52,6 +59,7 @@ impl Entry {
     const READ: usize = 1 << 1;
     const WRITE: usize = 1 << 2;
     const EXECUTE: usize = 1 << 3;
+    const USER: usize = 1 << 4;
     /// Accedida y modificada. Se ponen de antemano porque hay máquinas que, en vez de marcarlas
     /// ellas, lanzan un fallo de página para que lo haga el sistema.
     const USED: usize = 1 << 6 | 1 << 7;
@@ -83,9 +91,28 @@ impl Entry {
         self.is_valid() && self.0 & (Entry::READ | Entry::EXECUTE) == 0
     }
 
+    fn for_user(self) -> Entry {
+        Entry(self.0 | Entry::USER)
+    }
+
+    fn is_user_page(self) -> bool {
+        self.is_valid() && self.0 & Entry::USER != 0
+    }
+
     fn address(self) -> usize {
         (self.0 >> Entry::NUMBER_SHIFT & Entry::NUMBER_MASK) << PAGE_BITS
     }
+}
+
+/// La tabla a la que apunta una entrada, si apunta a una.
+///
+/// # Safety
+/// La entrada tiene que ser de un árbol vivo y nadie puede estar cambiándolo mientras se use.
+unsafe fn next_table<'a>(entry: Entry) -> Option<&'a Table> {
+    // SAFETY: las entradas de tabla solo las crea `Table::entry_mut`, con un marco propio.
+    entry
+        .is_table()
+        .then(|| unsafe { &*ptr::with_exposed_provenance(entry.address()) })
 }
 
 #[repr(C, align(4096))]
@@ -133,6 +160,11 @@ impl Root {
         Frame::allocate().map(Root)
     }
 
+    fn table(&self) -> &Table {
+        // SAFETY: como en `table_mut`.
+        unsafe { &*ptr::with_exposed_provenance(self.0.address()) }
+    }
+
     fn table_mut(&mut self) -> &mut Table {
         // SAFETY: el marco es de esta raíz, mide y se alinea como una tabla, y cualquier contenido
         // es una tabla válida para Rust.
@@ -149,75 +181,5 @@ impl Root {
             csr::write!("satp", SATP_SV39 | self.0.address() >> PAGE_BITS);
             core::arch::asm!("sfence.vma", options(nostack));
         }
-    }
-}
-
-/// El espacio de direcciones del núcleo: cada dirección virtual es la física del mismo número, y
-/// cada zona tiene solo los permisos que necesita.
-///
-/// No se libera nunca: la máquina puede estar traduciendo con él.
-pub struct KernelSpace(ManuallyDrop<Root>);
-
-impl KernelSpace {
-    pub fn new() -> Result<KernelSpace, MapError> {
-        let mut space = KernelSpace(ManuallyDrop::new(Root::new()?));
-        let zones = [
-            (
-                layout::RAM_START,
-                layout::text_end(),
-                Permissions::ReadExecute,
-            ),
-            (layout::text_end(), layout::rodata_end(), Permissions::Read),
-            (
-                layout::rodata_end(),
-                layout::stack_guard(),
-                Permissions::ReadWrite,
-            ),
-            // La página de guarda se queda sin mapear: si la pila se desborda, salta un fallo en
-            // vez de pisar los datos.
-            (
-                layout::stack_guard() + PAGE_SIZE,
-                layout::RAM_END,
-                Permissions::ReadWrite,
-            ),
-            (
-                layout::UART,
-                layout::UART + PAGE_SIZE,
-                Permissions::ReadWrite,
-            ),
-            (
-                layout::FINISHER,
-                layout::FINISHER + PAGE_SIZE,
-                Permissions::ReadWrite,
-            ),
-        ];
-        for (start, end, permissions) in zones {
-            space.map(start, end, permissions)?;
-        }
-        Ok(space)
-    }
-
-    /// Usa páginas de 2 MiB donde caben: la RAM libre serían 64 tablas de páginas pequeñas.
-    fn map(&mut self, start: usize, end: usize, permissions: Permissions) -> Result<(), MapError> {
-        const LARGE_PAGE: usize = PAGE_SIZE << INDEX_BITS;
-        let mut address = start;
-        while address < end {
-            let large = address.is_multiple_of(LARGE_PAGE) && end - address >= LARGE_PAGE;
-            let (level, size) = if large {
-                (1, LARGE_PAGE)
-            } else {
-                (0, PAGE_SIZE)
-            };
-            let page = Entry::page(address, permissions);
-            self.0.table_mut().map(address, level, page)?;
-            address += size;
-        }
-        Ok(())
-    }
-
-    pub fn activate(&self) {
-        // SAFETY: `new` mapea el núcleo entero en sus direcciones físicas, y la tabla no se
-        // libera nunca.
-        unsafe { self.0.activate() }
     }
 }
