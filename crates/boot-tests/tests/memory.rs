@@ -78,3 +78,14 @@ fn a_kernel_stack_overflow_is_caught_by_the_guard_page() {
     );
     assert!(output.contains(&expected), "{output}");
 }
+
+#[test]
+fn the_kernel_can_explain_itself_even_without_its_page_table() {
+    let mut machine = paged_machine().unwrap();
+    let root = machine.hart.csrs.page_table_root().unwrap() * PAGE_SIZE;
+    // Sin la primera entrada no hay puerto serie ni forma de apagar.
+    machine.bus.write_ram(root, &[0; 8]).unwrap();
+    assert_eq!(machine.run(BUDGET), Stop::PoweredOff(PowerOff::Failure(1)));
+    let output = String::from_utf8(machine.bus.take_output()).unwrap();
+    assert!(output.contains("kernel panic: load page fault"), "{output}");
+}

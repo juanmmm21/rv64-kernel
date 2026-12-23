@@ -12,23 +12,20 @@ fn it_greets_and_powers_off() {
 }
 
 #[test]
-fn it_drops_to_supervisor_mode_without_a_single_trap() {
+fn it_goes_down_to_user_mode_without_a_single_trap() {
     let mut machine = machine().unwrap();
-    assert_eq!(machine.hart.privilege, Privilege::Machine);
+    let mut modes = vec![machine.hart.privilege];
     let mut trapped = false;
-    let dropped = run_until(&mut machine, BUDGET, |machine, event| {
+    let in_user_mode = run_until(&mut machine, BUDGET, |machine, event| {
         trapped |= matches!(event, Event::Trapped { .. });
-        machine.hart.privilege == Privilege::Supervisor
+        if modes.last() != Some(&machine.hart.privilege) {
+            modes.push(machine.hart.privilege);
+        }
+        machine.hart.privilege == Privilege::User
     });
-    assert!(dropped);
-    let returned = run_until(&mut machine, BUDGET, |machine, event| {
-        trapped |= matches!(event, Event::Trapped { .. });
-        machine.hart.privilege != Privilege::Supervisor || machine.power_off().is_some()
-    });
-    assert!(returned);
-    assert_eq!(machine.hart.privilege, Privilege::Supervisor);
-    assert_eq!(machine.power_off(), Some(PowerOff::Success));
-    assert!(!trapped);
+    assert!(in_user_mode && !trapped);
+    let expected = [Privilege::Machine, Privilege::Supervisor, Privilege::User];
+    assert_eq!(modes, expected);
 }
 
 #[test]
