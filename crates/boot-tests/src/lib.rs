@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::LazyLock;
 
+use abi::{MAX_PROCESSES, ProcessInfo, ProcessState};
 use rv64_core::mmu::{PAGE_SIZE, pte};
-use rv64_core::{ElfImage, Event, Machine};
+use rv64_core::{ElfImage, Event, Machine, Stop};
 
 const TARGET: &str = "riscv64imac-unknown-none-elf";
 const RAM: usize = 128 << 20;
@@ -51,6 +52,37 @@ pub fn symbol(name: &str) -> Result<u64, String> {
         .symbol(name)
         .map_err(|error| error.to_string())?
         .ok_or(format!("no hay ningún símbolo {name}"))
+}
+
+/// Los procesos que hay, leídos de la lista que el núcleo deja en la memoria.
+pub fn processes(machine: &Machine) -> Result<Vec<ProcessInfo>, String> {
+    let list = machine
+        .bus
+        .ram(symbol("PROCESS_LIST")?, ProcessInfo::SIZE * MAX_PROCESSES)
+        .ok_or("la lista de procesos está fuera de la RAM")?;
+    let (slots, _) = list.as_chunks();
+    let processes = slots.iter().map(ProcessInfo::from_bytes);
+    Ok(processes
+        .filter(|process| process.state != ProcessState::Free)
+        .collect())
+}
+
+/// Corre hasta que la máquina se apaga o no queda nada que hacer sin que alguien teclee. Las
+/// esperas se saltan. Devuelve lo que ha salido por la terminal.
+pub fn run_until_idle(machine: &mut Machine, max_steps: u64) -> (String, Stop) {
+    let limit = machine.steps() + max_steps;
+    let stop = loop {
+        match machine.run(limit - machine.steps()) {
+            Stop::Waiting if machine.skip_to_timer() => {}
+            stop => break stop,
+        }
+    };
+    (output(machine), stop)
+}
+
+/// Lo que ha salido por la terminal desde la última vez.
+pub fn output(machine: &mut Machine) -> String {
+    String::from_utf8_lossy(&machine.bus.take_output()).replace("\r\n", "\n")
 }
 
 /// Una página, normal o grande, tal como está en las tablas.

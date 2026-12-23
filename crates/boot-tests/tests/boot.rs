@@ -1,4 +1,4 @@
-use boot_tests::{machine, run_until};
+use boot_tests::{machine, run_until, run_until_idle};
 use rv64_core::{Event, PowerOff, Privilege, Stop};
 
 const BUDGET: u64 = 1_000_000;
@@ -6,9 +6,10 @@ const BUDGET: u64 = 1_000_000;
 #[test]
 fn it_greets_and_powers_off() {
     let mut machine = machine().unwrap();
-    assert_eq!(machine.run(BUDGET), Stop::PoweredOff(PowerOff::Success));
-    let output = String::from_utf8(machine.bus.take_output()).unwrap();
-    assert!(output.starts_with("Vitrine\r\nmemory: "), "{output}");
+    machine.bus.push_input(b"exit\r");
+    let (output, stop) = run_until_idle(&mut machine, BUDGET);
+    assert_eq!(stop, Stop::PoweredOff(PowerOff::Success));
+    assert!(output.starts_with("Vitrine\nmemory: "), "{output}");
 }
 
 #[test]

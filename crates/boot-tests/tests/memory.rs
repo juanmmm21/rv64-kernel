@@ -53,7 +53,16 @@ fn the_kernel_sees_physical_addresses_and_nothing_else() {
         .map(|page| page.address)
         .filter(|address| *address < RAM_BASE)
         .collect();
-    assert_eq!(devices, [0x0010_0000, 0x1000_0000]);
+    assert_eq!(
+        devices,
+        [
+            0x0010_0000,
+            0x0c00_0000,
+            0x0c00_2000,
+            0x0c20_1000,
+            0x1000_0000
+        ]
+    );
     assert!(page_at(&pages, RAM_END).is_none());
 }
 

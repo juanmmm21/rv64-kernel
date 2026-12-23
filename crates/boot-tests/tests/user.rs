@@ -1,4 +1,4 @@
-use boot_tests::{Page, machine, pages, run_until, symbol};
+use boot_tests::{Page, machine, pages, run_until, run_until_idle, symbol};
 use rv64_core::mmu::{PAGE_SIZE, pte};
 use rv64_core::{Event, Exception, Machine, PowerOff, Privilege, RAM_BASE, Stop, Trap};
 
@@ -11,6 +11,11 @@ const A0: usize = 10;
 const A1: usize = 11;
 const A7: usize = 17;
 const WRITE: u64 = 2;
+const READ: u64 = 3;
+const SLEEP: u64 = 4;
+const SPAWN: u64 = 5;
+const WAIT: u64 = 6;
+const FILE_INFO: u64 = 8;
 
 /// Con el primer programa a punto de ejecutar su primera instrucción.
 fn in_user_mode() -> Result<Machine, String> {
@@ -58,13 +63,6 @@ fn physical(machine: &Machine, address: u64) -> Option<u64> {
         .map(|page| page.physical + address - page.address)
 }
 
-/// Lo que sale por la terminal hasta que se apaga, y cómo se apaga.
-fn finish(machine: &mut Machine, budget: u64) -> (String, Stop) {
-    let stop = machine.run(budget);
-    let output = String::from_utf8_lossy(&machine.bus.take_output()).into_owned();
-    (output, stop)
-}
-
 /// La memoria libre antes del primer programa y después del último.
 fn free_memory(output: &str) -> Vec<&str> {
     output
@@ -77,15 +75,6 @@ fn free_memory(output: &str) -> Vec<&str> {
 fn assert_nothing_leaked(output: &str) {
     let free = free_memory(output);
     assert!(free.len() == 2 && free[0] == free[1], "{output}");
-}
-
-#[test]
-fn the_first_program_speaks_and_gives_all_its_memory_back() {
-    let (output, stop) = finish(&mut machine().unwrap(), BUDGET);
-    assert_eq!(stop, Stop::PoweredOff(PowerOff::Success));
-    let expected = "init: hello from user mode\r\ninit: exited with code 0\r\n";
-    assert!(output.contains(expected), "{output}");
-    assert_nothing_leaked(&output);
 }
 
 #[test]
@@ -120,8 +109,8 @@ fn a_program_only_reaches_its_own_memory() {
 fn a_program_that_jumps_into_the_kernel_is_killed_and_the_kernel_goes_on() {
     let mut machine = in_user_mode().unwrap();
     machine.hart.pc = RAM_BASE;
-    let (output, stop) = finish(&mut machine, BUDGET);
-    let expected = "init: killed: instruction page fault at 0x80000000, value 0x80000000";
+    let (output, stop) = run_until_idle(&mut machine, BUDGET);
+    let expected = "shell: killed: instruction page fault at 0x80000000, value 0x80000000";
     assert!(output.contains(expected), "{output}");
     assert_nothing_leaked(&output);
     assert_eq!(stop, Stop::PoweredOff(PowerOff::Failure(1)));
@@ -136,9 +125,9 @@ fn a_program_cannot_change_the_page_table() {
         .bus
         .write_ram(pc, &write_satp.to_le_bytes())
         .unwrap();
-    let (output, _) = finish(&mut machine, BUDGET);
+    let (output, _) = run_until_idle(&mut machine, BUDGET);
     assert!(
-        output.contains("init: killed: illegal instruction"),
+        output.contains("shell: killed: illegal instruction"),
         "{output}"
     );
 }
@@ -161,6 +150,52 @@ fn the_kernel_does_not_trust_the_addresses_it_is_given() {
         let result = call(&mut machine, WRITE, address, length);
         assert_eq!(result, (-2, String::new()), "{address:#x} {length:#x}");
     }
+}
+
+#[test]
+fn the_kernel_writes_only_where_the_program_could() {
+    // En su propio código, que no puede cambiar; en el núcleo; y a caballo entre lo suyo y nada.
+    for address in [USER_START, RAM_BASE, USER_END - 8] {
+        let mut machine = in_a_system_call().unwrap();
+        let before = machine.bus.ram(RAM_BASE, 64).unwrap().to_vec();
+        assert_eq!(
+            call(&mut machine, FILE_INFO, 0, address).0,
+            -2,
+            "{address:#x}"
+        );
+        assert_eq!(machine.bus.ram(RAM_BASE, 64).unwrap(), before);
+    }
+}
+
+#[test]
+fn a_key_is_not_lost_when_it_has_nowhere_to_go() {
+    let mut machine = in_a_system_call().unwrap();
+    machine.bus.push_input(b"ls\r");
+    // El núcleo recoge las teclas al volver a repartir el procesador.
+    assert_eq!(call(&mut machine, SLEEP, 0, 0).0, 0);
+    let ecall = machine.hart.pc - 4;
+    machine.hart.pc = ecall;
+    machine.step();
+    assert_eq!(call(&mut machine, READ, RAM_BASE, 1).0, -2);
+    // Que la terminal crea que ha escrito lo que quería y siga.
+    machine.hart.set_register(A0, 0);
+    let (output, _) = run_until_idle(&mut machine, 100 * BUDGET);
+    assert!(output.contains("welcome.txt"), "{output}");
+}
+
+#[test]
+fn only_a_parent_can_wait_for_a_process() {
+    for process in [1, 99] {
+        let mut machine = in_a_system_call().unwrap();
+        assert_eq!(call(&mut machine, WAIT, process, 0).0, -7);
+    }
+}
+
+#[test]
+fn arguments_have_a_maximum_length() {
+    let mut machine = in_a_system_call().unwrap();
+    machine.hart.set_register(12, 129);
+    assert_eq!(call(&mut machine, SPAWN, 0, USER_START).0, -8);
 }
 
 #[test]
@@ -211,7 +246,7 @@ fn a_kernel_fault_while_serving_a_program_is_still_a_kernel_fault() {
         machine.step();
     }
     machine.hart.pc = 0x4000;
-    let (output, stop) = finish(&mut machine, BUDGET);
+    let (output, stop) = run_until_idle(&mut machine, BUDGET);
     assert!(
         output.contains("kernel panic: instruction page fault at 0x4000"),
         "{output}"
@@ -237,20 +272,23 @@ fn a_program_never_sees_what_was_in_memory_before() {
     }
 }
 
-/// Arranca con el ejecutable de `init` estropeado: cambia los bytes que hay en `offset`.
+/// Arranca con el programa estropeado: en cada ejecutable cambia los bytes que hay en `offset`.
 fn boot_with_broken_program(offset: u64, bytes: &[u8]) -> Result<(String, Stop), String> {
     let mut machine = machine()?;
     let kernel = machine.bus.ram(RAM_BASE, 1 << 20).ok_or("sin RAM")?;
-    let position = kernel
+    let programs: Vec<u64> = (RAM_BASE..)
+        .zip(kernel.windows(8))
         // La firma sola también está en el código del núcleo que la comprueba.
-        .windows(8)
-        .position(|window| window == b"\x7fELF\x02\x01\x01\0")
-        .ok_or("el núcleo no lleva ningún programa")?;
-    machine
-        .bus
-        .write_ram(RAM_BASE + position as u64 + offset, bytes)
-        .map_err(|_| "fuera de la RAM")?;
-    Ok(finish(&mut machine, 100 * BUDGET))
+        .filter(|(_, window)| *window == b"\x7fELF\x02\x01\x01\0")
+        .map(|(address, _)| address)
+        .collect();
+    for program in programs {
+        machine
+            .bus
+            .write_ram(program + offset, bytes)
+            .map_err(|_| "fuera de la RAM")?;
+    }
+    Ok(run_until_idle(&mut machine, 100 * BUDGET))
 }
 
 #[test]
@@ -274,7 +312,7 @@ fn a_broken_program_is_refused_without_losing_memory() {
         (SECOND + 16, long(USER_START), "page mapped twice"),
     ] {
         let (output, stop) = boot_with_broken_program(offset, &bytes).unwrap();
-        let expected = format!("init: cannot start: {reason}\r\n");
+        let expected = format!("cannot start the shell: {reason}\n");
         assert!(output.contains(&expected), "{offset}: {output}");
         assert_nothing_leaked(&output);
         assert_eq!(stop, Stop::PoweredOff(PowerOff::Failure(1)));

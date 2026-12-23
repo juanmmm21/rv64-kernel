@@ -9,6 +9,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+abi = { path = "../abi" }
 rv64-core = { git = "https://github.com/juanmmm21/rv64-machine" }
 
 [lints]
