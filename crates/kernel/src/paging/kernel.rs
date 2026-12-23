@@ -2,7 +2,7 @@ use core::mem::ManuallyDrop;
 
 use super::{Entry, INDEX_BITS, MapError, Permissions, Root, Table};
 use crate::frames::PAGE_SIZE;
-use crate::layout;
+use crate::{layout, plic};
 
 /// El espacio de direcciones del núcleo: cada dirección virtual es la física del mismo número, y
 /// cada zona tiene solo los permisos que necesita.
@@ -45,6 +45,9 @@ impl KernelSpace {
         ];
         for (start, end, permissions) in zones {
             space.map(start, end, permissions)?;
+        }
+        for page in plic::PAGES {
+            space.map(page, page + PAGE_SIZE, Permissions::ReadWrite)?;
         }
         Ok(space)
     }

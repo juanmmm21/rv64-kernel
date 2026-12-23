@@ -99,6 +99,10 @@ impl Entry {
         self.is_valid() && self.0 & Entry::USER != 0
     }
 
+    fn is_writable(self) -> bool {
+        self.0 & Entry::WRITE != 0
+    }
+
     fn address(self) -> usize {
         (self.0 >> Entry::NUMBER_SHIFT & Entry::NUMBER_MASK) << PAGE_BITS
     }
@@ -158,6 +162,10 @@ impl Root {
     fn new() -> Result<Root, OutOfMemory> {
         // Un marco a cero es una tabla sin ninguna entrada válida.
         Frame::allocate().map(Root)
+    }
+
+    fn address(&self) -> usize {
+        self.0.address()
     }
 
     fn table(&self) -> &Table {

@@ -13,7 +13,37 @@ test = false
 doctest = false
 
 [[bin]]
-name = "init"
+name = "cat"
+test = false
+bench = false
+
+[[bin]]
+name = "count"
+test = false
+bench = false
+
+[[bin]]
+name = "crash"
+test = false
+bench = false
+
+[[bin]]
+name = "ls"
+test = false
+bench = false
+
+[[bin]]
+name = "primes"
+test = false
+bench = false
+
+[[bin]]
+name = "ps"
+test = false
+bench = false
+
+[[bin]]
+name = "shell"
 test = false
 bench = false
 

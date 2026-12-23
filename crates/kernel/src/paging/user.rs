@@ -15,13 +15,16 @@ pub struct BadAddress;
 
 /// El espacio de direcciones de un programa. Lleva también el núcleo, que el programa no puede
 /// tocar, para que los traps tengan dónde aterrizar. Es dueño de sus páginas.
-pub struct UserSpace(Root);
+pub struct UserSpace {
+    root: Root,
+    pages: usize,
+}
 
 impl UserSpace {
     pub fn new(kernel: &KernelSpace) -> Result<UserSpace, MapError> {
         let mut root = Root::new()?;
         root.table_mut().0 = kernel.table().0;
-        Ok(UserSpace(root))
+        Ok(UserSpace { root, pages: 0 })
     }
 
     pub fn map(
@@ -33,11 +36,12 @@ impl UserSpace {
         if !(USER_START..USER_END).contains(&address) {
             return Err(MapError::OutsideUserSpace);
         }
-        let entry = self.0.table_mut().entry_mut(address, 0)?;
+        let entry = self.root.table_mut().entry_mut(address, 0)?;
         if entry.is_valid() {
             return Err(MapError::AlreadyMapped);
         }
         *entry = Entry::page(frame.into_address(), permissions).for_user();
+        self.pages += 1;
         Ok(())
     }
 
@@ -54,7 +58,7 @@ impl UserSpace {
             if left == 0 {
                 return None;
             }
-            let Some(rest) = self.rest_of_page(address) else {
+            let Ok(rest) = self.rest_of_page(address) else {
                 left = 0;
                 return Some(Err(BadAddress));
             };
@@ -65,24 +69,66 @@ impl UserSpace {
         })
     }
 
-    /// Desde `address` hasta el final de su página.
-    fn rest_of_page(&self, address: usize) -> Option<&[u8]> {
-        if !(USER_START..USER_END).contains(&address) {
-            return None;
+    /// Escribe en la memoria del programa, con los permisos que tendría él. O todo, o nada.
+    pub fn write(&mut self, start: usize, bytes: &[u8]) -> Result<(), BadAddress> {
+        let mut checked = 0;
+        while checked < bytes.len() {
+            checked += self
+                .writable_rest_of_page(start.wrapping_add(checked))?
+                .len();
         }
-        let mut table = self.0.table();
+        let mut address = start;
+        let mut left = bytes;
+        while !left.is_empty() {
+            let place = self.writable_rest_of_page(address)?;
+            let (chunk, after) = left.split_at(left.len().min(place.len()));
+            place[..chunk.len()].copy_from_slice(chunk);
+            address += chunk.len();
+            left = after;
+        }
+        Ok(())
+    }
+
+    pub fn pages(&self) -> usize {
+        self.pages
+    }
+
+    /// Dirección física de la tabla raíz.
+    pub fn root(&self) -> usize {
+        self.root.address()
+    }
+
+    /// Desde `address` hasta el final de su página.
+    fn rest_of_page(&self, address: usize) -> Result<&[u8], BadAddress> {
+        let page = ptr::with_exposed_provenance::<[u8; PAGE_SIZE]>(self.find(address)?.address());
+        // SAFETY: el marco es de este espacio y el programa no corre mientras lo hace el núcleo.
+        // Cualquier página de usuario se puede leer.
+        Ok(unsafe { &(&*page)[address % PAGE_SIZE..] })
+    }
+
+    fn writable_rest_of_page(&mut self, address: usize) -> Result<&mut [u8], BadAddress> {
+        let entry = self.find(address)?;
+        if !entry.is_writable() {
+            return Err(BadAddress);
+        }
+        let page = ptr::with_exposed_provenance_mut::<[u8; PAGE_SIZE]>(entry.address());
+        // SAFETY: como en `rest_of_page`, y este espacio está prestado en exclusiva.
+        Ok(unsafe { &mut (&mut *page)[address % PAGE_SIZE..] })
+    }
+
+    /// La página del programa que contiene `address`.
+    fn find(&self, address: usize) -> Result<Entry, BadAddress> {
+        if !(USER_START..USER_END).contains(&address) {
+            return Err(BadAddress);
+        }
+        let mut table = self.root.table();
         for level in (1..LEVELS).rev() {
             // SAFETY: el árbol es de este espacio, que está prestado mientras se lee.
-            table = unsafe { next_table(table.0[index(address, level)]) }?;
+            table = unsafe { next_table(table.0[index(address, level)]) }.ok_or(BadAddress)?;
         }
-        let entry = table.0[index(address, 0)];
-        let offset = address % PAGE_SIZE;
-        entry.is_user_page().then(|| {
-            let page = ptr::with_exposed_provenance::<[u8; PAGE_SIZE]>(entry.address());
-            // SAFETY: el marco es de este espacio y el programa no corre mientras lo hace el
-            // núcleo. Cualquier página de usuario se puede leer.
-            unsafe { &(&*page)[offset..] }
-        })
+        Some(table.0[index(address, 0)])
+            .filter(|entry| entry.is_user_page())
+            .ok_or(BadAddress)
     }
 
     /// Traduce con este espacio desde la siguiente instrucción.
@@ -91,13 +137,13 @@ impl UserSpace {
     /// Hay que volver al del núcleo antes de soltarlo.
     pub unsafe fn activate(&self) {
         // SAFETY: lleva todo lo del núcleo; el resto lo garantiza quien llama.
-        unsafe { self.0.activate() }
+        unsafe { self.root.activate() }
     }
 }
 
 impl Drop for UserSpace {
     fn drop(&mut self) {
-        release(self.0.table().0[index(USER_START, LEVELS - 1)]);
+        release(self.root.table().0[index(USER_START, LEVELS - 1)]);
     }
 }
 

@@ -1,4 +1,4 @@
-//! Puerto serie 16550, por sondeo.
+//! Puerto serie 16550. Escribe por sondeo y avisa cuando llega algo.
 
 use crate::layout;
 
@@ -10,6 +10,7 @@ const LINE_STATUS: usize = 5;
 
 const FIFO_ENABLE_AND_CLEAR: u8 = 0b111;
 const EIGHT_BITS: u8 = 0b11;
+const DATA_READY: u8 = 1 << 0;
 const TRANSMITTER_EMPTY: u8 = 1 << 5;
 
 pub fn init() {
@@ -23,6 +24,16 @@ pub fn put(byte: u8) {
         core::hint::spin_loop();
     }
     write(DATA, byte);
+}
+
+/// Lo siguiente que ha llegado, si hay algo.
+pub fn get() -> Option<u8> {
+    (read(LINE_STATUS) & DATA_READY != 0).then(|| read(DATA))
+}
+
+/// Si tiene que interrumpir cuando llegue algo.
+pub fn listen(enabled: bool) {
+    write(INTERRUPT_ENABLE, u8::from(enabled));
 }
 
 fn register(offset: usize) -> *mut u8 {

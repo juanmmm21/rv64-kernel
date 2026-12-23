@@ -13,10 +13,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
 
     let programs = build_programs(&directory.join("../.."))?;
-    println!(
-        "cargo:rustc-env=INIT_PROGRAM={}",
-        programs.join("init").display()
-    );
+    println!("cargo:rustc-env=PROGRAMS={}", programs.display());
     Ok(())
 }
 

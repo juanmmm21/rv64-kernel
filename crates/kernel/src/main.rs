@@ -4,28 +4,29 @@
 #![no_main]
 
 mod boot;
+mod clock;
 mod console;
 mod csr;
 mod elf;
+mod files;
 mod frames;
 mod global;
+mod keyboard;
 mod layout;
 mod paging;
+mod plic;
 mod power;
 mod process;
+mod scheduler;
 mod syscall;
 mod trap;
 mod uart;
 
-use core::ops::ControlFlow;
 use core::panic::PanicInfo;
 
 use console::println;
 use paging::KernelSpace;
-use process::Process;
-use trap::Trap;
-
-static INIT: &[u8] = include_bytes!(env!("INIT_PROGRAM"));
+use scheduler::Scheduler;
 
 /// Primer código en modo supervisor.
 extern "C" fn kernel_main() -> ! {
@@ -45,44 +46,20 @@ extern "C" fn kernel_main() -> ! {
         free / 1024,
     );
 
-    // Sin `black_box`, el compilador revisa el ejecutable al compilar y el núcleo se fía de lo que
-    // haya en memoria al arrancar.
-    let finished_well = run("init", core::hint::black_box(INIT), &kernel);
+    let mut scheduler = Scheduler::new(kernel);
+    let code = match scheduler.spawn(files::SHELL, b"", None) {
+        Ok(_) => scheduler.run(),
+        Err(error) => {
+            println!("cannot start the shell: {error}");
+            drop(scheduler);
+            abi::KILLED
+        }
+    };
     println!("memory: {} KiB free", frames::free_bytes() / 1024);
-    if finished_well {
+    if code == 0 {
         power::off()
     } else {
         power::fail()
-    }
-}
-
-/// Ejecuta un programa hasta que termina. Devuelve si ha acabado bien; que acabe mal es cosa suya
-/// y el núcleo sigue.
-fn run(name: &'static str, file: &[u8], kernel: &KernelSpace) -> bool {
-    let mut process = match Process::load(name, file, kernel) {
-        Ok(process) => process,
-        Err(error) => {
-            println!("{name}: cannot start: {error}");
-            return false;
-        }
-    };
-    loop {
-        match process.run(kernel) {
-            Trap::SystemCall => {
-                if let ControlFlow::Break(code) = syscall::handle(&mut process) {
-                    println!("{}: exited with code {code}", process.name);
-                    return code == 0;
-                }
-            }
-            Trap::Fault { reason, value } => {
-                let pc = process.context.pc;
-                println!(
-                    "{}: killed: {reason} at {pc:#x}, value {value:#x}",
-                    process.name
-                );
-                return false;
-            }
-        }
     }
 }
 

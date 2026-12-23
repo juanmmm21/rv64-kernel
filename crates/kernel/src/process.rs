@@ -1,9 +1,13 @@
-//! Un programa en marcha: su memoria, sus registros y su nombre.
+//! Un programa en marcha: su memoria, sus registros y lo que espera.
 
 use core::arch::asm;
 use core::fmt;
 
+use abi::{Name, ProcessInfo, ProcessState};
+
+use crate::clock;
 use crate::elf::{ElfError, Executable, Segment};
+use crate::files::File;
 use crate::frames::{Frame, OutOfMemory, PAGE_SIZE};
 use crate::paging::{KernelSpace, MapError, Permissions, USER_END, USER_START, UserSpace};
 use crate::trap::{self, Context, Trap};
@@ -46,19 +50,36 @@ impl fmt::Display for LoadError {
     }
 }
 
+/// Qué tiene que pasar para que un programa siga.
+#[derive(Clone, Copy, Debug)]
+pub enum Wait {
+    /// Que llegue esa hora.
+    Until(usize),
+    /// Que se teclee algo.
+    Keyboard,
+    /// Que termine ese hijo.
+    Child(usize),
+}
+
 pub struct Process {
-    pub name: &'static str,
+    pub id: usize,
+    pub parent: Option<usize>,
     pub context: Context,
     pub space: UserSpace,
+    pub wait: Option<Wait>,
+    file: &'static File,
+    cpu_ticks: usize,
 }
 
 impl Process {
     pub fn load(
-        name: &'static str,
-        file: &[u8],
+        id: usize,
+        parent: Option<usize>,
+        file: &'static File,
+        arguments: &[u8],
         kernel: &KernelSpace,
     ) -> Result<Process, LoadError> {
-        let executable = Executable::parse(file)?;
+        let executable = Executable::parse(file.contents)?;
         let mut space = UserSpace::new(kernel)?;
         for segment in executable.segments() {
             load_segment(&mut space, &segment?)?;
@@ -66,6 +87,11 @@ impl Process {
         for page in (STACK_BOTTOM..USER_END).step_by(PAGE_SIZE) {
             space.map(page, Frame::allocate()?, Permissions::ReadWrite)?;
         }
+        // Los argumentos ocupan el fondo de la pila, que tiene que quedar alineada a 16 bytes.
+        let stack = (USER_END - arguments.len()) & !15;
+        space
+            .write(stack, arguments)
+            .map_err(|_| MapError::OutsideUserSpace)?;
         // SAFETY: solo hace que el procesador vea el código recién escrito.
         unsafe {
             asm!(
@@ -76,20 +102,47 @@ impl Process {
             )
         };
         Ok(Process {
-            name,
-            context: Context::new(executable.entry, USER_END),
+            id,
+            parent,
+            context: Context::new(executable.entry, stack, [stack, arguments.len()]),
             space,
+            wait: None,
+            file,
+            cpu_ticks: 0,
         })
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.file.name
     }
 
     /// Sigue ejecutando el programa hasta que necesite al núcleo.
     pub fn run(&mut self, kernel: &KernelSpace) -> Trap {
+        let start = clock::now();
         // SAFETY: se vuelve al espacio del núcleo antes de devolver el control a nadie que pueda
         // soltar este.
         unsafe { self.space.activate() };
         let trap = trap::enter_user(&mut self.context);
         kernel.activate();
+        self.cpu_ticks += clock::now() - start;
         trap
+    }
+
+    pub fn info(&self) -> ProcessInfo {
+        ProcessInfo {
+            name: Name::new(self.name()),
+            id: self.id as u64,
+            parent: self.parent.unwrap_or(0) as u64,
+            state: match self.wait {
+                None => ProcessState::Ready,
+                Some(Wait::Until(_)) => ProcessState::Sleeping,
+                Some(Wait::Keyboard) => ProcessState::Reading,
+                Some(Wait::Child(_)) => ProcessState::Waiting,
+            },
+            pages: self.space.pages() as u64,
+            cpu_ticks: self.cpu_ticks as u64,
+            page_table: self.space.root() as u64,
+        }
     }
 }
 

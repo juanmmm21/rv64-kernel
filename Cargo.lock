@@ -10,6 +10,7 @@ version = "0.1.0"
 name = "boot-tests"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "rv64-core",
 ]
 

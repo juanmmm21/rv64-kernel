@@ -6,16 +6,18 @@
 //! no provoca ninguno a propósito: si es suyo, se cuenta antes de apagar.
 
 use core::arch::global_asm;
+use core::array;
 use core::mem::offset_of;
 
 use crate::csr;
 
 const INTERRUPT_BIT: usize = 1 << (usize::BITS - 1);
 const SYSTEM_CALL: usize = 8;
+/// Reloj y dispositivos, los dos del modo S.
+const SIE_TIMER_AND_DEVICES: usize = 1 << 5 | 1 << 9;
 
 const SP: usize = 2;
 const A0: usize = 10;
-const A1: usize = 11;
 const A7: usize = 17;
 
 /// Los registros de un programa parado.
@@ -29,9 +31,10 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn new(entry: usize, stack: usize) -> Context {
+    pub fn new(entry: usize, stack: usize, arguments: [usize; 2]) -> Context {
         let mut registers = [0; 32];
         registers[SP] = stack;
+        registers[A0..A0 + arguments.len()].copy_from_slice(&arguments);
         Context {
             kernel_stack: 0,
             pc: entry,
@@ -43,8 +46,8 @@ impl Context {
         self.registers[A7]
     }
 
-    pub fn arguments(&self) -> [usize; 2] {
-        [self.registers[A0], self.registers[A1]]
+    pub fn arguments(&self) -> [usize; 4] {
+        array::from_fn(|index| self.registers[A0 + index])
     }
 
     /// Deja el resultado y pasa a la instrucción siguiente al `ecall`, que siempre ocupa 4 bytes.
@@ -58,7 +61,12 @@ impl Context {
 #[derive(Clone, Copy, Debug)]
 pub enum Trap {
     SystemCall,
-    Fault { reason: &'static str, value: usize },
+    /// El reloj o un dispositivo. El programa no tiene nada que ver.
+    Interrupt,
+    Fault {
+        reason: &'static str,
+        value: usize,
+    },
 }
 
 global_asm!(
@@ -121,11 +129,11 @@ unsafe extern "C" {
 
 pub fn init() {
     // SAFETY: `supervisor_trap` está alineado a 4 bytes. Con `sstatus` a cero, `sret` baja a modo
-    // usuario y el núcleo corre con las interrupciones apagadas.
+    // usuario y el núcleo corre con las interrupciones apagadas; solo paran a los programas.
     unsafe {
         csr::write!("sscratch", 0);
         csr::write!("stvec", supervisor_trap as *const () as usize);
-        csr::write!("sie", 0);
+        csr::write!("sie", SIE_TIMER_AND_DEVICES);
         csr::write!("sstatus", 0);
     }
 }
@@ -137,6 +145,7 @@ pub fn enter_user(context: &mut Context) -> Trap {
     unsafe { enter_user_context(context) };
     let cause = csr::read!("scause");
     match cause {
+        _ if cause & INTERRUPT_BIT != 0 => Trap::Interrupt,
         SYSTEM_CALL => Trap::SystemCall,
         _ => Trap::Fault {
             reason: describe(cause),
