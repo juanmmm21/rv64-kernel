@@ -7,7 +7,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use abi::CallError;
 use journaled_fs::{Error, FileId, FileSystem, Recovery, Storage};
 
-use crate::disk::{Disk, DiskError};
+use crate::disk::Disk;
+use crate::virtio::VirtioError;
 
 pub type Files = FileSystem<'static, Disk>;
 
@@ -36,13 +37,14 @@ fn take_workspace() -> &'static mut Storage {
 
 #[derive(Clone, Copy, Debug)]
 pub enum MountError {
-    Disk(DiskError),
+    Disk(VirtioError),
     Contents(Error),
 }
 
 impl fmt::Display for MountError {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         match self {
+            MountError::Disk(VirtioError::Missing) => formatter.write_str("there is no disk"),
             MountError::Disk(error) => error.fmt(formatter),
             MountError::Contents(error) => error.fmt(formatter),
         }
