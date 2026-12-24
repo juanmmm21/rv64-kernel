@@ -3,7 +3,8 @@
 OUTPUT_ARCH(riscv)
 ENTRY(_start)
 
-STACK_SIZE = 64K;
+/* Una conexión de red mide 17K, y se monta aquí antes de llevarla a su sitio. */
+STACK_SIZE = 128K;
 
 SECTIONS
 {

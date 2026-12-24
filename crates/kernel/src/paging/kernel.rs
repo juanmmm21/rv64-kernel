@@ -32,10 +32,10 @@ impl KernelSpace {
                 layout::RAM_END,
                 Permissions::ReadWrite,
             ),
-            // El puerto serie y el disco, uno detrás de otro.
+            // El puerto serie, el disco y la red, uno detrás de otro.
             (
                 layout::UART,
-                layout::DISK + PAGE_SIZE,
+                layout::NETWORK + PAGE_SIZE,
                 Permissions::ReadWrite,
             ),
             (

@@ -5,11 +5,13 @@ use core::fmt;
 
 use abi::{Name, ProcessInfo, ProcessState};
 use journaled_fs::FileId;
+use tcpip::SocketId;
 
 use crate::clock;
 use crate::elf::{ElfError, Executable, Segment};
 use crate::files::Files;
 use crate::frames::{Frame, OutOfMemory, PAGE_SIZE};
+use crate::network::NetworkEvent;
 use crate::paging::{KernelSpace, MapError, Permissions, USER_END, USER_START, UserSpace};
 use crate::path::Path;
 use crate::trap::{self, Context, Trap};
@@ -61,6 +63,9 @@ pub enum Wait {
     Keyboard(Option<usize>),
     /// Que termine ese hijo.
     Child(usize),
+    Network(NetworkEvent),
+    /// Que se teclee algo o llegue algo por esa conexión, o que llegue esa hora si hay prisa.
+    Input(SocketId, Option<usize>),
 }
 
 pub struct Process {
@@ -155,8 +160,9 @@ impl Process {
             state: match self.wait {
                 None => ProcessState::Ready,
                 Some(Wait::Until(_)) => ProcessState::Sleeping,
-                Some(Wait::Keyboard(_)) => ProcessState::Reading,
+                Some(Wait::Keyboard(_) | Wait::Input(..)) => ProcessState::Reading,
                 Some(Wait::Child(_)) => ProcessState::Waiting,
+                Some(Wait::Network(_)) => ProcessState::Networking,
             },
             pages: self.space.pages() as u64,
             cpu_ticks: self.cpu_ticks as u64,

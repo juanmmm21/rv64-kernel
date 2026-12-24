@@ -1,11 +1,15 @@
 //! Las llamadas al sistema, desde el lado del núcleo.
 
+mod network;
+
 use abi::{
-    CallError, DiskInfo, FOREVER, FileInfo, MAX_ARGUMENTS, MAX_PATH, Name, ProcessState, call,
+    CallError, DiskInfo, FOREVER, FileInfo, INPUT_KEYBOARD, INPUT_SOCKET, MAX_ARGUMENTS, MAX_PATH,
+    Name, ProcessState, call,
 };
 use journaled_fs::{BLOCK_SIZE, FileId, Kind};
 
 use crate::files::{self, Files, call_error};
+use crate::network::NetworkEvent;
 use crate::paging::{BadAddress, UserSpace};
 use crate::path::Path;
 use crate::process::{Launch, Process, Wait};
@@ -62,6 +66,16 @@ pub fn handle(scheduler: &mut Scheduler, index: usize, waited: Option<Wait>) -> 
         call::KEEP_CONTROL_C => {
             process.keeps_control_c = first != 0;
             Ok(0)
+        }
+        call::WAIT_INPUT => match wait_input(scheduler, index, id, arguments, waited) {
+            Ok(outcome) => return outcome,
+            Err(error) => Err(error),
+        },
+        number @ call::CONNECT..=call::SOCKET_INFO => {
+            return match scheduler.process_and_network(index) {
+                Some((process, card)) => network::handle(process, card, number, arguments, waited),
+                None => Outcome::Return(Err(CallError::NO_NETWORK)),
+            };
         }
         call::PROCESS_INFO => process_info(scheduler, index, first, second),
         call::CLOCK => Ok(clock::now() / clock::TICKS_PER_MILLISECOND),
@@ -294,6 +308,36 @@ fn read(
         scheduler.keyboard.discard(available);
     }
     Some(result.map(|()| available).map_err(CallError::from))
+}
+
+/// Espera al teclado y a una conexión a la vez, y dice cuál de los dos tiene algo.
+fn wait_input(
+    scheduler: &mut Scheduler,
+    index: usize,
+    id: usize,
+    [socket, milliseconds, ..]: [usize; 6],
+    waited: Option<Wait>,
+) -> Result<Outcome, CallError> {
+    let (_, network) = scheduler
+        .process_and_network(index)
+        .ok_or(CallError::NO_NETWORK)?;
+    let socket = network.socket(socket, id)?;
+    let from_network = network.has_happened(NetworkEvent::Readable(socket));
+    let mut ready = 0;
+    if !scheduler.keyboard.is_empty() {
+        ready |= INPUT_KEYBOARD;
+    }
+    if from_network {
+        ready |= INPUT_SOCKET;
+    }
+    let until = match waited {
+        Some(Wait::Input(_, until)) => until,
+        _ => (milliseconds != FOREVER).then(|| clock::after(milliseconds)),
+    };
+    if ready == 0 && until.is_none_or(|until| clock::now() < until) {
+        return Ok(Outcome::Retry(Wait::Input(socket, until)));
+    }
+    Ok(Outcome::Return(Ok(ready)))
 }
 
 fn copy_in<'a>(

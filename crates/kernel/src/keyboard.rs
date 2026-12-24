@@ -1,6 +1,6 @@
 //! Lo tecleado que aún no ha leído ningún programa.
 
-use crate::{plic, uart};
+use crate::uart;
 
 const CAPACITY: usize = 256;
 const CONTROL_C: u8 = 3;
@@ -14,7 +14,6 @@ pub struct Keyboard {
 impl Keyboard {
     pub fn new() -> Keyboard {
         uart::listen(true);
-        plic::init();
         Keyboard {
             bytes: [0; CAPACITY],
             start: 0,
@@ -29,7 +28,6 @@ impl Keyboard {
     /// Recoge lo que haya llegado. Ctrl+C se ofrece antes a `interrupt`, y si dice que no le sirve
     /// se guarda como cualquier otra tecla.
     pub fn poll(&mut self, mut interrupt: impl FnMut() -> bool) {
-        let source = plic::claim();
         while self.length < CAPACITY {
             let Some(byte) = uart::get() else { break };
             if byte != CONTROL_C || !interrupt() {
@@ -40,9 +38,6 @@ impl Keyboard {
         // Sin sitio, lo que falta espera en el puerto, que tiene que dejar de avisar o no
         // correría nada más.
         uart::listen(self.length < CAPACITY);
-        if let Some(source) = source {
-            plic::complete(source);
-        }
     }
 
     /// Copia lo primero que se tecleó, sin quitarlo.

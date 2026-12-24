@@ -6,6 +6,7 @@ pub const RAM_END: usize = RAM_START + (128 << 20);
 pub const PLIC: usize = 0x0c00_0000;
 pub const UART: usize = 0x1000_0000;
 pub const DISK: usize = 0x1000_1000;
+pub const NETWORK: usize = 0x1000_2000;
 pub const FINISHER: usize = 0x0010_0000;
 
 unsafe extern "C" {

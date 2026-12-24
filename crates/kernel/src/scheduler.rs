@@ -14,11 +14,12 @@ use crate::csr;
 use crate::elf::ElfError;
 use crate::files::{self, Files};
 use crate::keyboard::Keyboard;
+use crate::network::{Network, NetworkEvent};
 use crate::paging::{KernelSpace, MapError};
 use crate::process::{Launch, LoadError, Process, Wait};
 use crate::syscall::{self, Outcome};
 use crate::trap::Trap;
-use crate::{clock, console};
+use crate::{clock, console, plic};
 
 const TIME_SLICE_MILLISECONDS: usize = 10;
 /// El primer programa. La máquina se apaga con él.
@@ -96,6 +97,7 @@ pub struct Scheduler {
     space: KernelSpace,
     pub files: Files,
     pub keyboard: Keyboard,
+    network: Option<Network>,
     slots: [Slot; MAX_PROCESSES],
     last: usize,
     next_id: usize,
@@ -104,11 +106,14 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    pub fn new(space: KernelSpace, files: Files) -> Scheduler {
+    pub fn new(space: KernelSpace, files: Files, network: Option<Network>) -> Scheduler {
+        let keyboard = Keyboard::new();
+        plic::init();
         Scheduler {
             space,
             files,
-            keyboard: Keyboard::new(),
+            keyboard,
+            network,
             slots: array::from_fn(|_| Slot::Free),
             last: 0,
             next_id: FIRST,
@@ -120,7 +125,7 @@ impl Scheduler {
     /// ficheros para cerrarlos.
     pub fn run(mut self) -> (usize, Files) {
         loop {
-            self.poll_keyboard();
+            self.poll_devices();
             if let Some(code) = self.exit_code {
                 return (code, self.files);
             }
@@ -215,6 +220,14 @@ impl Scheduler {
         }
     }
 
+    /// Un programa y la red, si hay tarjeta.
+    pub fn process_and_network(&mut self, index: usize) -> Option<(&mut Process, &mut Network)> {
+        match (self.slots.get_mut(index), &mut self.network) {
+            (Some(Slot::Alive(process)), Some(network)) => Some((process, network)),
+            _ => None,
+        }
+    }
+
     fn find(&self, id: usize) -> Option<usize> {
         self.slots
             .iter()
@@ -240,7 +253,18 @@ impl Scheduler {
                 !self.keyboard.is_empty() || until.is_some_and(|time| time <= now)
             }
             Some(Wait::Child(child)) => self.find(child).is_none(),
+            Some(Wait::Network(event)) => self.has_happened(event),
+            Some(Wait::Input(socket, until)) => {
+                !self.keyboard.is_empty()
+                    || self.has_happened(NetworkEvent::Readable(socket))
+                    || until.is_some_and(|time| time <= now)
+            }
         }
+    }
+
+    fn has_happened(&self, event: NetworkEvent) -> bool {
+        let network = self.network.as_ref();
+        network.is_some_and(|network| network.has_happened(event))
     }
 
     /// Da el procesador a un programa hasta que se le acaba el tiempo o tiene que esperar.
@@ -252,7 +276,9 @@ impl Scheduler {
         };
         match process.wait.take() {
             None | Some(Wait::Until(_)) => {}
-            waited @ Some(Wait::Keyboard(_) | Wait::Child(_)) => self.serve(index, waited),
+            waited @ Some(
+                Wait::Keyboard(_) | Wait::Child(_) | Wait::Network(_) | Wait::Input(..),
+            ) => self.serve(index, waited),
         }
         loop {
             self.publish(index, true);
@@ -302,6 +328,12 @@ impl Scheduler {
             return;
         };
         let id = process.id;
+        if let Some(network) = &mut self.network {
+            if let Some(Wait::Network(NetworkEvent::Answered(ping))) = process.wait {
+                network.stack.cancel_ping(ping);
+            }
+            network.release(id);
+        }
         let rest = match process.parent {
             Some(parent) => Slot::Finished {
                 id,
@@ -329,6 +361,18 @@ impl Scheduler {
     fn release(&mut self, index: usize) {
         self.slots[index] = Slot::Free;
         self.publish(index, false);
+    }
+
+    fn poll_devices(&mut self) {
+        let source = plic::claim();
+        self.poll_keyboard();
+        if let Some(network) = &mut self.network {
+            network.poll();
+        }
+        // Cuando ya nadie tiene por qué avisar: si no, volvería a saltar enseguida.
+        if let Some(source) = source {
+            plic::complete(source);
+        }
     }
 
     fn poll_keyboard(&mut self) {
@@ -364,16 +408,23 @@ impl Scheduler {
         )
     }
 
-    /// Duerme el procesador hasta que haya que despertar a alguien o se teclee algo.
+    /// Duerme el procesador hasta que haya que despertar a alguien o avise un dispositivo.
     fn idle(&self) {
-        let wakes = self.slots.iter().filter_map(|slot| match slot {
-            Slot::Alive(Process {
-                wait: Some(Wait::Until(time) | Wait::Keyboard(Some(time))),
-                ..
-            }) => Some(*time),
-            _ => None,
-        });
-        clock::set_alarm(wakes.min().unwrap_or(usize::MAX));
+        let wakes =
+            self.slots.iter().filter_map(|slot| match slot {
+                Slot::Alive(Process {
+                    wait:
+                        Some(
+                            Wait::Until(time)
+                            | Wait::Keyboard(Some(time))
+                            | Wait::Input(_, Some(time)),
+                        ),
+                    ..
+                }) => Some(*time),
+                _ => None,
+            });
+        let network = self.network.as_ref().and_then(Network::deadline);
+        clock::set_alarm(wakes.chain(network).min().unwrap_or(usize::MAX));
         // Despierta con las interrupciones apagadas: sigue por aquí, sin pasar por ningún trap.
         csr::wait_for_interrupt();
     }

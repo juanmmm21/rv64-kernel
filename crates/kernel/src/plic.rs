@@ -1,7 +1,8 @@
-//! El controlador de interrupciones. Solo se escucha al puerto serie.
+//! El controlador de interrupciones. Se escucha al puerto serie y a la red.
 
 use crate::layout;
 
+const NETWORK_SOURCE: usize = 2;
 const UART_SOURCE: usize = 10;
 /// Registros del modo supervisor del primer hart.
 const ENABLE: usize = 0x2080;
@@ -16,8 +17,10 @@ pub const PAGES: [usize; 3] = [
 ];
 
 pub fn init() {
-    write(ENABLE, 1 << UART_SOURCE);
-    write(UART_SOURCE * 4, 1);
+    write(ENABLE, 1 << UART_SOURCE | 1 << NETWORK_SOURCE);
+    for source in [UART_SOURCE, NETWORK_SOURCE] {
+        write(source * 4, 1);
+    }
     // Lo último: QEMU no revisa lo que ya estaba pendiente al habilitar una fuente.
     write(THRESHOLD, 0);
 }

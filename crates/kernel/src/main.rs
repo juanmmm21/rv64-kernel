@@ -14,6 +14,7 @@ mod frames;
 mod global;
 mod keyboard;
 mod layout;
+mod network;
 mod paging;
 mod path;
 mod plic;
@@ -23,12 +24,14 @@ mod scheduler;
 mod syscall;
 mod trap;
 mod uart;
+mod virtio;
 
 use core::panic::PanicInfo;
 
 use abi::Name;
 use console::println;
 use journaled_fs::Recovery;
+use network::Network;
 use paging::KernelSpace;
 use path::Path;
 use process::Launch;
@@ -66,10 +69,20 @@ extern "C" fn kernel_main() -> ! {
     if recovery == Recovery::Finished {
         println!("disk: recovered the last change from the journal");
     }
-    // Lo que se vaya a repartir empieza a contar aquí: el disco se queda con una página.
+    let network = match Network::new() {
+        Ok(network) => network,
+        Err(error) => {
+            println!("cannot use the network: {error}");
+            None
+        }
+    };
+    if let Some(network) = &network {
+        println!("network: {}", network.stack.mac());
+    }
+    // Lo que se vaya a repartir empieza a contar aquí: los dispositivos se quedan con sus páginas.
     let free = frames::free_bytes();
 
-    let mut scheduler = Scheduler::new(kernel, files);
+    let mut scheduler = Scheduler::new(kernel, files, network);
     let (code, mut files) = match start_shell(&mut scheduler) {
         Ok(()) => scheduler.run(),
         Err(error) => {
