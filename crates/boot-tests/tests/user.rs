@@ -7,7 +7,7 @@ use rv64_core::{Event, Exception, Machine, PowerOff, Privilege, RAM_BASE, Stop, 
 const BUDGET: u64 = 1_000_000;
 const USER_START: u64 = 0x4000_0000;
 const USER_END: u64 = 0x8000_0000;
-const STACK_BOTTOM: u64 = USER_END - 4 * PAGE_SIZE;
+const STACK_BOTTOM: u64 = USER_END - 16 * PAGE_SIZE;
 
 const A0: usize = 10;
 const A1: usize = 11;

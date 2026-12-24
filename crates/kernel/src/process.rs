@@ -16,7 +16,8 @@ use crate::paging::{KernelSpace, MapError, Permissions, USER_END, USER_START, Us
 use crate::path::Path;
 use crate::trap::{self, Context, Trap};
 
-const STACK_SIZE: usize = 16 * 1024;
+/// De sobra para un programa con funciones que se llaman a sí mismas, como el compilador de C.
+const STACK_SIZE: usize = 64 * 1024;
 const STACK_BOTTOM: usize = USER_END - STACK_SIZE;
 /// Entre el programa y su pila queda siempre una página sin mapear.
 const PROGRAM_END: usize = STACK_BOTTOM - PAGE_SIZE;
