@@ -17,6 +17,7 @@ bench = false
 [dependencies]
 abi.workspace = true
 journaled-fs.workspace = true
+tcpip.workspace = true
 
 [lints]
 workspace = true

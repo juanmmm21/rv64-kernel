@@ -8,5 +8,8 @@ authors.workspace = true
 rust-version.workspace = true
 publish = false
 
+[dependencies]
+tcpip.workspace = true
+
 [lints]
 workspace = true

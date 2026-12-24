@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "abi"
 version = "0.1.0"
+dependencies = [
+ "tcpip",
+]
 
 [[package]]
 name = "boot-tests"
@@ -26,6 +29,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "journaled-fs",
+ "tcpip",
 ]
 
 [[package]]
@@ -56,7 +60,7 @@ dependencies = [
 [[package]]
 name = "rv64-core"
 version = "0.1.0"
-source = "git+https://github.com/juanmmm21/rv64-machine#5c70b28bdd015a16bba70f6d44c5268626b01ff9"
+source = "git+https://github.com/juanmmm21/rv64-machine#4eee6b8177a2efc6d6ef6cdd1a9c0f4e368cfeda"
 dependencies = [
  "thiserror",
 ]
@@ -71,6 +75,11 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
+
+[[package]]
+name = "tcpip"
+version = "0.1.0"
+source = "git+https://github.com/juanmmm21/tcpip-stack#3a1a73f2d9e5405fc86429a898bbf8ca081da4bc"
 
 [[package]]
 name = "test-programs"

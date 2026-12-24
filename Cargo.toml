@@ -22,6 +22,7 @@ rust-version = "1.91"
 abi = { path = "crates/abi" }
 runtime = { path = "crates/runtime" }
 journaled-fs = { git = "https://github.com/juanmmm21/journaled-filesystem" }
+tcpip = { git = "https://github.com/juanmmm21/tcpip-stack" }
 rv64-core = { git = "https://github.com/juanmmm21/rv64-machine" }
 
 [workspace.lints.rust]
@@ -40,6 +41,9 @@ panic = "abort"
 opt-level = 3
 
 [profile.dev.package.journaled-fs]
+opt-level = 3
+
+[profile.dev.package.tcpip]
 opt-level = 3
 
 [profile.release]

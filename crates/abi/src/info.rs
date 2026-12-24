@@ -3,6 +3,8 @@
 //! Se escribe byte a byte, con enteros de 64 bits: lo leen los programas y también quien mira la
 //! memoria de la máquina desde fuera, que puede no ser de 64 bits.
 
+use tcpip::{Ipv4Address, MacAddress};
+
 /// Nombre corto, de tamaño fijo. Lo que no cabe se corta.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Name([u8; Name::SIZE]);
@@ -98,10 +100,12 @@ pub enum ProcessState {
     Waiting,
     /// Ha terminado y su padre aún no ha preguntado cómo.
     Finished,
+    /// Espera algo de la red.
+    Networking,
 }
 
 impl ProcessState {
-    const ALL: [ProcessState; 7] = [
+    const ALL: [ProcessState; 8] = [
         ProcessState::Free,
         ProcessState::Running,
         ProcessState::Ready,
@@ -109,6 +113,7 @@ impl ProcessState {
         ProcessState::Reading,
         ProcessState::Waiting,
         ProcessState::Finished,
+        ProcessState::Networking,
     ];
 
     pub fn name(self) -> &'static str {
@@ -120,6 +125,7 @@ impl ProcessState {
             ProcessState::Reading => "reading",
             ProcessState::Waiting => "waiting",
             ProcessState::Finished => "finished",
+            ProcessState::Networking => "network",
         }
     }
 }
@@ -177,6 +183,127 @@ impl ProcessInfo {
     }
 }
 
+/// Quién es este ordenador en la red.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NetworkInfo {
+    pub mac: MacAddress,
+    /// Nada mientras la busca.
+    pub address: Option<Ipv4Address>,
+}
+
+impl NetworkInfo {
+    pub const SIZE: usize = 2 * 8;
+
+    pub fn to_bytes(&self) -> [u8; NetworkInfo::SIZE] {
+        let [a, b, c, d, e, f] = self.mac.0;
+        let mac = u64::from_be_bytes([0, 0, a, b, c, d, e, f]);
+        let mut bytes = [0; NetworkInfo::SIZE];
+        store(&mut bytes, [mac, address_bits(self.address)]);
+        bytes
+    }
+
+    /// `None` si no hay tarjeta de red.
+    pub fn from_bytes(bytes: &[u8; NetworkInfo::SIZE]) -> Option<NetworkInfo> {
+        let [mac, address] = numbers(bytes);
+        let [_, _, mac @ ..] = mac.to_be_bytes();
+        (mac != [0; 6]).then_some(NetworkInfo {
+            mac: MacAddress(mac),
+            address: address_from(address),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SocketState {
+    #[default]
+    Free,
+    /// Espera a que llame alguien.
+    Listening,
+    Connecting,
+    Connected,
+    /// Uno de los dos lados ha terminado.
+    Closing,
+    Closed,
+}
+
+impl SocketState {
+    const ALL: [SocketState; 6] = [
+        SocketState::Free,
+        SocketState::Listening,
+        SocketState::Connecting,
+        SocketState::Connected,
+        SocketState::Closing,
+        SocketState::Closed,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SocketState::Free => "free",
+            SocketState::Listening => "listening",
+            SocketState::Connecting => "connecting",
+            SocketState::Connected => "connected",
+            SocketState::Closing => "closing",
+            SocketState::Closed => "closed",
+        }
+    }
+}
+
+/// Una conexión con otro ordenador, o un puerto en el que se espera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SocketInfo {
+    pub socket: u64,
+    /// Cero si el programa ya la ha soltado.
+    pub process: u64,
+    pub state: SocketState,
+    pub local_port: u16,
+    pub remote_address: Option<Ipv4Address>,
+    pub remote_port: u16,
+}
+
+impl SocketInfo {
+    pub const SIZE: usize = 6 * 8;
+
+    pub fn to_bytes(&self) -> [u8; SocketInfo::SIZE] {
+        let mut bytes = [0; SocketInfo::SIZE];
+        let numbers = [
+            self.socket,
+            self.process,
+            self.state as u64,
+            u64::from(self.local_port),
+            address_bits(self.remote_address),
+            u64::from(self.remote_port),
+        ];
+        store(&mut bytes, numbers);
+        bytes
+    }
+
+    pub fn from_bytes(bytes: &[u8; SocketInfo::SIZE]) -> SocketInfo {
+        let [socket, process, state, local_port, address, remote_port] = numbers(bytes);
+        let state = usize::try_from(state)
+            .ok()
+            .and_then(|state| SocketState::ALL.get(state).copied())
+            .unwrap_or_default();
+        SocketInfo {
+            socket,
+            process,
+            state,
+            local_port: local_port as u16,
+            remote_address: address_from(address),
+            remote_port: remote_port as u16,
+        }
+    }
+}
+
+/// `0.0.0.0` no es de nadie, así que sirve para decir que no hay.
+fn address_bits(address: Option<Ipv4Address>) -> u64 {
+    address.map_or(0, |address| u64::from(address.to_bits()))
+}
+
+fn address_from(bits: u64) -> Option<Ipv4Address> {
+    let bits = u32::try_from(bits).ok().filter(|bits| *bits != 0);
+    bits.map(Ipv4Address::from_bits)
+}
+
 fn split(bytes: &[u8]) -> (Name, &[u8]) {
     let (name, rest) = bytes.split_at(Name::SIZE);
     let mut copy = [0; Name::SIZE];
@@ -231,6 +358,29 @@ mod tests {
         assert_eq!(FileInfo::from_bytes(&info.to_bytes()), info);
         let info = DiskInfo { size: 2, free: 1 };
         assert_eq!(DiskInfo::from_bytes(&info.to_bytes()), info);
+    }
+
+    #[test]
+    fn the_network_survives_the_trip() {
+        for address in [None, Some(Ipv4Address([10, 0, 0, 7]))] {
+            let info = NetworkInfo {
+                mac: MacAddress([2, 1, 0, 0, 0, 9]),
+                address,
+            };
+            assert_eq!(NetworkInfo::from_bytes(&info.to_bytes()), Some(info));
+        }
+        assert_eq!(NetworkInfo::from_bytes(&[0; NetworkInfo::SIZE]), None);
+        for state in SocketState::ALL {
+            let info = SocketInfo {
+                socket: 1,
+                process: 2,
+                state,
+                local_port: 80,
+                remote_address: Some(Ipv4Address([10, 0, 0, 7])),
+                remote_port: 49152,
+            };
+            assert_eq!(SocketInfo::from_bytes(&info.to_bytes()), info);
+        }
     }
 
     #[test]

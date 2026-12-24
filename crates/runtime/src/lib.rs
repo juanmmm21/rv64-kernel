@@ -6,10 +6,11 @@ use core::arch::asm;
 use core::fmt::{self, Write};
 use core::panic::PanicInfo;
 
-use abi::call;
+use abi::{INPUT_KEYBOARD, INPUT_SOCKET, call};
 
 pub use abi::{
-    CallError, DiskInfo, FOREVER, FileInfo, KILLED, MAX_PATH, Name, ProcessInfo, ProcessState,
+    BadAddress, CallError, DiskInfo, FOREVER, FileInfo, Ipv4Address, KILLED, MAX_PATH, MacAddress,
+    Name, NetworkInfo, ProcessInfo, ProcessState, SocketInfo, SocketState,
 };
 
 /// Con el que termina un programa que ha entrado en pánico.
@@ -238,6 +239,79 @@ pub fn disk_info() -> Result<DiskInfo, CallError> {
     let (address, _) = place(&mut bytes);
     call(call::DISK_INFO, [address])?;
     Ok(DiskInfo::from_bytes(&bytes))
+}
+
+/// Habla con otro ordenador. Espera a que conteste.
+pub fn connect(address: Ipv4Address, port: u16) -> Result<usize, CallError> {
+    call(call::CONNECT, [address.to_bits() as usize, port.into()])
+}
+
+/// Se pone a esperar en un puerto.
+pub fn listen(port: u16) -> Result<usize, CallError> {
+    call(call::LISTEN, [port.into()])
+}
+
+/// Espera a que llame alguien.
+pub fn accept(listener: usize) -> Result<usize, CallError> {
+    call(call::ACCEPT, [listener])
+}
+
+/// Lo manda todo, esperando lo que haga falta.
+pub fn send(socket: usize, mut bytes: &[u8]) -> Result<(), CallError> {
+    while !bytes.is_empty() {
+        let count = call(call::SEND, [socket, bytes.as_ptr().addr(), bytes.len()])?;
+        bytes = &bytes[count..];
+    }
+    Ok(())
+}
+
+/// Espera a que llegue algo. Cero es que el otro lado ha terminado.
+pub fn receive(socket: usize, buffer: &mut [u8]) -> Result<usize, CallError> {
+    let (address, length) = place(buffer);
+    call(call::RECEIVE, [socket, address, length])
+}
+
+pub fn close(socket: usize) -> Result<(), CallError> {
+    call(call::CLOSE, [socket]).map(drop)
+}
+
+/// Cuánto tarda en volver un mensaje, en microsegundos.
+pub fn ping(address: Ipv4Address) -> Result<usize, CallError> {
+    call(call::PING, [address.to_bits() as usize])
+}
+
+pub fn network_info() -> Result<NetworkInfo, CallError> {
+    let mut bytes = [0; NetworkInfo::SIZE];
+    let (address, _) = place(&mut bytes);
+    call(call::NETWORK_INFO, [address])?;
+    NetworkInfo::from_bytes(&bytes).ok_or(CallError::NO_NETWORK)
+}
+
+/// Todas las conexiones que hay ahora.
+pub fn sockets() -> impl Iterator<Item = SocketInfo> {
+    (0..).map_while(|position| {
+        let mut bytes = [0; SocketInfo::SIZE];
+        let (address, _) = place(&mut bytes);
+        call(call::SOCKET_INFO, [position, address]).ok()?;
+        Some(SocketInfo::from_bytes(&bytes))
+    })
+}
+
+/// Lo que tiene algo que leer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub keyboard: bool,
+    pub socket: bool,
+}
+
+/// Espera a que se teclee algo o llegue algo por la conexión, o llame alguien si es un puerto. Si pasa
+/// el tiempo, ninguno de los dos.
+pub fn wait_input(socket: usize, milliseconds: usize) -> Result<Input, CallError> {
+    let ready = call(call::WAIT_INPUT, [socket, milliseconds])?;
+    Ok(Input {
+        keyboard: ready & INPUT_KEYBOARD != 0,
+        socket: ready & INPUT_SOCKET != 0,
+    })
 }
 
 /// Junta el texto para no hacer una llamada por cada trozo.

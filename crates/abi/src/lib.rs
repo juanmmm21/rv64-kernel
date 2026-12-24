@@ -9,7 +9,10 @@ use core::fmt;
 
 mod info;
 
-pub use info::{DiskInfo, FileInfo, Name, ProcessInfo, ProcessState};
+pub use info::{
+    DiskInfo, FileInfo, Name, NetworkInfo, ProcessInfo, ProcessState, SocketInfo, SocketState,
+};
+pub use tcpip::{BadAddress, Ipv4Address, MAX_SOCKETS, MacAddress};
 
 /// Llamadas al sistema. Un texto son siempre dos argumentos: dónde empieza y cuántos bytes ocupa.
 pub mod call {
@@ -65,7 +68,32 @@ pub mod call {
     /// tecla más en vez de terminarlo.
     pub const KEEP_CONTROL_C: usize = 22;
 
-    pub const NAMES: [&str; 22] = [
+    /// `connect(address, port)`: habla con otro ordenador. Espera a que conteste y devuelve el
+    /// número de la conexión, que se cierra sola cuando termina el programa.
+    pub const CONNECT: usize = 23;
+    /// `listen(port)`: se pone a esperar en un puerto y devuelve su número.
+    pub const LISTEN: usize = 24;
+    /// `accept(listener)`: espera a que llame alguien y devuelve la conexión.
+    pub const ACCEPT: usize = 25;
+    /// `send(socket, address, length)`: espera a que quepa algo y devuelve cuánto ha cabido.
+    pub const SEND: usize = 26;
+    /// `receive(socket, address, length)`: espera a que llegue algo y devuelve cuánto; cero es que
+    /// el otro lado ha terminado.
+    pub const RECEIVE: usize = 27;
+    /// `close(socket)`: lo que falte por mandar sale igual.
+    pub const CLOSE: usize = 28;
+    /// `ping(address)`: devuelve cuánto tarda en volver, en microsegundos.
+    pub const PING: usize = 29;
+    /// `network_info(address)`: escribe un `NetworkInfo`.
+    pub const NETWORK_INFO: usize = 30;
+    /// `socket_info(position, address)`: escribe un `SocketInfo`, desde la posición cero hasta que
+    /// no hay más.
+    pub const SOCKET_INFO: usize = 31;
+    /// `wait_input(socket, milliseconds)`: espera a que se teclee algo o llegue algo por la conexión
+    /// y dice cuál, con `INPUT_KEYBOARD` e `INPUT_SOCKET`. Cero es que ha pasado el tiempo.
+    pub const WAIT_INPUT: usize = 32;
+
+    pub const NAMES: [&str; 32] = [
         "exit",
         "write",
         "read",
@@ -88,11 +116,24 @@ pub mod call {
         "directory",
         "disk_info",
         "keep_control_c",
+        "connect",
+        "listen",
+        "accept",
+        "send",
+        "receive",
+        "close",
+        "ping",
+        "network_info",
+        "socket_info",
+        "wait_input",
     ];
 }
 
-/// Para `read`: sin límite de tiempo.
+/// Para `read` y `wait_input`: sin límite de tiempo.
 pub const FOREVER: usize = usize::MAX;
+/// Lo que contesta `wait_input`, sumado si son los dos.
+pub const INPUT_KEYBOARD: usize = 1;
+pub const INPUT_SOCKET: usize = 2;
 /// Código de salida de un programa que no ha terminado por su cuenta.
 pub const KILLED: usize = 137;
 /// Procesos que caben a la vez.
@@ -130,6 +171,17 @@ impl CallError {
     pub const INSIDE_ITSELF: CallError = CallError(17);
     /// El disco falla o lo que hay en él no tiene sentido.
     pub const DISK_FAILED: CallError = CallError(18);
+    pub const NO_NETWORK: CallError = CallError(19);
+    pub const NO_SUCH_SOCKET: CallError = CallError(20);
+    /// Nadie espera en ese puerto.
+    pub const REFUSED: CallError = CallError(21);
+    pub const TIMED_OUT: CallError = CallError(22);
+    pub const CONNECTION_LOST: CallError = CallError(23);
+    pub const PORT_IN_USE: CallError = CallError(24);
+    pub const TOO_MANY_SOCKETS: CallError = CallError(25);
+    /// No hay ningún ordenador con esa dirección.
+    pub const UNREACHABLE: CallError = CallError(26);
+    pub const BAD_PORT: CallError = CallError(27);
 }
 
 impl fmt::Display for CallError {
@@ -153,6 +205,15 @@ impl fmt::Display for CallError {
             CallError::FILE_TOO_BIG => "file too big",
             CallError::INSIDE_ITSELF => "cannot go inside itself",
             CallError::DISK_FAILED => "the disk failed",
+            CallError::NO_NETWORK => "there is no network card",
+            CallError::NO_SUCH_SOCKET => "no such connection",
+            CallError::REFUSED => "nobody is listening there",
+            CallError::TIMED_OUT => "no answer",
+            CallError::CONNECTION_LOST => "connection lost",
+            CallError::PORT_IN_USE => "port already in use",
+            CallError::TOO_MANY_SOCKETS => "too many connections",
+            CallError::UNREACHABLE => "no computer has that address",
+            CallError::BAD_PORT => "bad port",
             CallError(code) => return write!(formatter, "error {code}"),
         })
     }
@@ -186,7 +247,7 @@ mod tests {
             Ok(0),
             Ok(1 << 30),
             Err(CallError::UNKNOWN_CALL),
-            Err(CallError::DISK_FAILED),
+            Err(CallError::BAD_PORT),
         ] {
             assert_eq!(decode(encode(result)), result);
         }
