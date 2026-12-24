@@ -34,6 +34,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "network"
+test = false
+bench = false
+
+[[bin]]
 name = "primes"
 test = false
 bench = false

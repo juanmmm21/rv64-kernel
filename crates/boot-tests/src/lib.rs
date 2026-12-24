@@ -4,18 +4,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
-use abi::{MAX_PROCESSES, ProcessInfo, ProcessState};
+use abi::{
+    MAX_PROCESSES, MAX_SOCKETS, NetworkInfo, ProcessInfo, ProcessState, SocketInfo, SocketState,
+};
 use journaled_fs::{BLOCK_SIZE, FileSystem, Kind, Storage};
 use rv64_core::mmu::{PAGE_SIZE, pte};
-use rv64_core::{Disk, ElfImage, Event, Machine, Stop};
+use rv64_core::{Disk, ElfImage, Event, Machine, Network, Stop};
 
 const TARGET: &str = "riscv64imac-unknown-none-elf";
 const RAM: usize = 128 << 20;
 
 /// El disco de pruebas: 1 MiB.
 const DISK_BLOCKS: usize = 256;
-const PROGRAMS: [&str; 8] = [
-    "cat", "count", "crash", "files", "ls", "primes", "ps", "shell",
+const PROGRAMS: [&str; 9] = [
+    "cat", "count", "crash", "files", "ls", "network", "primes", "ps", "shell",
 ];
 pub const NOTE: &str = "This is on the disk.\n";
 
@@ -123,6 +125,110 @@ pub fn processes(machine: &Machine) -> Result<Vec<ProcessInfo>, String> {
     Ok(processes
         .filter(|process| process.state != ProcessState::Free)
         .collect())
+}
+
+/// Quién es la máquina en la red y qué conexiones tiene, leído de lo que el núcleo deja en la memoria.
+pub fn network(machine: &Machine) -> Result<(Option<NetworkInfo>, Vec<SocketInfo>), String> {
+    let size = NetworkInfo::SIZE + SocketInfo::SIZE * MAX_SOCKETS;
+    let published = machine.bus.ram(symbol("NETWORK")?, size);
+    let (info, sockets) = published
+        .and_then(|bytes| bytes.split_first_chunk())
+        .ok_or("la red está fuera de la RAM")?;
+    let (slots, _) = sockets.as_chunks();
+    let sockets = slots.iter().map(SocketInfo::from_bytes);
+    let sockets = sockets.filter(|socket| socket.state != SocketState::Free);
+    Ok((NetworkInfo::from_bytes(info), sockets.collect()))
+}
+
+/// Varias máquinas en el mismo cable.
+pub struct Lan {
+    pub machines: Vec<Machine>,
+    /// Lo que ha escrito cada una.
+    pub outputs: Vec<String>,
+    /// Las desenchufadas: siguen corriendo, pero ni oyen ni se las oye.
+    pub unplugged: Vec<bool>,
+}
+
+impl Lan {
+    pub fn new(count: u8) -> Result<Lan, String> {
+        let machine = |number| {
+            let mut machine = machine()?;
+            let card = Network::new([2, 0, 0, 0, 0, number]);
+            machine.bus.insert_network(card);
+            Ok(machine)
+        };
+        let machines = (1..=count)
+            .map(machine)
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Lan {
+            outputs: vec![String::new(); machines.len()],
+            unplugged: vec![false; machines.len()],
+            machines,
+        })
+    }
+
+    pub fn type_in(&mut self, index: usize, keys: &str) {
+        self.machines[index].bus.push_input(keys.as_bytes());
+    }
+
+    /// Un rato de todas a la vez. Falso si ya no va a pasar nada más.
+    fn turn(&mut self) -> bool {
+        const STEPS: u64 = 100_000;
+        let mut is_busy = false;
+        for index in 0..self.machines.len() {
+            let machine = &mut self.machines[index];
+            is_busy |= machine.run(STEPS) == Stop::Budget;
+            self.outputs[index].push_str(&output(machine));
+            let frames = machine.bus.take_frames();
+            if self.unplugged[index] {
+                continue;
+            }
+            for frame in frames {
+                is_busy = true;
+                for (other, machine) in self.machines.iter_mut().enumerate() {
+                    if other != index && !self.unplugged[other] {
+                        machine.bus.receive_frame(&frame);
+                    }
+                }
+            }
+        }
+        // Con todas dormidas se salta a lo primero que despierte a una.
+        let running = self.machines.iter_mut();
+        let sleeping = running.filter(|machine| machine.power_off().is_none());
+        is_busy
+            || sleeping
+                .filter(|machine| machine.ticks_until_timer().is_some())
+                .min_by_key(|machine| machine.ticks_until_timer())
+                .is_some_and(Machine::skip_to_timer)
+    }
+
+    /// Corre hasta que la máquina `index` haya escrito `text`, y devuelve lo que va detrás. Lo ya
+    /// visto no se vuelve a mirar.
+    pub fn wait_for(&mut self, index: usize, text: &str) -> Result<(), String> {
+        let mut goes_on = true;
+        for _ in 0..20_000 {
+            if let Some(at) = self.outputs[index].find(text) {
+                self.outputs[index].drain(..at + text.len());
+                return Ok(());
+            }
+            if !goes_on {
+                break;
+            }
+            goes_on = self.turn();
+        }
+        let seen = &self.outputs;
+        Err(format!(
+            "la máquina {index} no ha escrito {text:?}: {seen:#?}"
+        ))
+    }
+
+    /// Lo mismo, hasta que se cumpla algo.
+    pub fn wait_until(&mut self, mut condition: impl FnMut(&Lan) -> bool) -> bool {
+        (0..20_000).any(|_| {
+            self.turn();
+            condition(self)
+        })
+    }
 }
 
 /// Corre hasta que la máquina se apaga o no queda nada que hacer sin que alguien teclee. Las

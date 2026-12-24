@@ -61,7 +61,8 @@ fn the_kernel_sees_physical_addresses_and_nothing_else() {
             0x0c00_2000,
             0x0c20_1000,
             0x1000_0000,
-            0x1000_1000
+            0x1000_1000,
+            0x1000_2000,
         ]
     );
     assert!(page_at(&pages, RAM_END).is_none());
